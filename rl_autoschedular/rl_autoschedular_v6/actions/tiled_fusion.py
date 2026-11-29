@@ -8,7 +8,7 @@ from rl_autoschedular_v6.utils.log import print_alert
 from rl_autoschedular_v6.utils.config import Config
 from rl_autoschedular_v6.fusion.config import load_fusion_config
 from .tiled_parallelization import TiledParallelization
-from rl_autoschedular_v6.transforms import transform_TF, transform_tile
+from rl_autoschedular_v6.transforms import transform_TF, transform_TF_multi, transform_tile
 from rl_autoschedular_v6.state import BenchmarkFeatures, OperationFeatures, OperationState
 from typing import Optional, Union, overload
 
@@ -22,6 +22,13 @@ class TiledFusion(TiledParallelization):
     producer_tag: str
     producer_operand_idx: int
     producer_feats_updated: bool
+
+    # --- fusion layer, `multi_producer_tf` (fusion/multi_tf.py). Absent / None: v5 single-producer TF ---
+    # [(producer tag, operand index)] fused, in fusion order (primary included); stored in extras when set.
+    multi_producers: Optional[list[tuple[str, int]]] = None
+    resolved: bool = False             # multi_tf.resolve already ran (or the producers came from a string)
+    tf_mode: str = 'primary_only'      # all_fused | fallback_primary | primary_only (logged per iteration)
+    tf_stats: dict = {}                # edge classes of extras fused / left out / dropped (never mutated in place)
 
     @overload
     def __new__(cls, parameters: list[int], state: OperationState, /, **extras) -> Union[TiledParallelization, 'TiledFusion']:
@@ -83,12 +90,39 @@ class TiledFusion(TiledParallelization):
         self.producer_tag = producer_tag
         self.producer_operand_idx = producer_operand_idx
         self.producer_feats_updated = False
+        multi = extras.get('multi_producers')
+        self.multi_producers = [tuple(p) for p in multi] if multi else None
+        self.resolved = self.multi_producers is not None
+        self.tf_mode = 'all_fused' if self.multi_producers else 'primary_only'
+        self.tf_stats = {}
+
+    def set_multi_producers(self, producers: Optional[list[tuple[str, int]]], mode: str, stats: dict):
+        """Fuse `producers` (fusion order, primary included) instead of the primary only; None: v5 TF."""
+        self.multi_producers = list(producers) if producers else None
+        if self.multi_producers:
+            self.extras['multi_producers'] = self.multi_producers
+        else:
+            self.extras.pop('multi_producers', None)
+        self.resolved = True
+        self.tf_mode = mode
+        self.tf_stats = stats
 
     def __str__(self):
+        if self.multi_producers:
+            tags = '+'.join(tag for tag, _ in self.multi_producers)
+            return f"{self.symbol}({tags};{','.join(map(str, self.parameters))})"
         return f"{self.symbol}({self.producer_tag};{','.join(map(str, self.parameters))})"
 
     @classmethod
     def from_str(cls, state: OperationState, action_str: str):
+        head, _, rest = action_str.partition('(')
+        tags, sep, params = rest.partition(';')
+        if sep and '+' in tags:   # multi-producer TF (fusion layer): TPF(t1+t2;params)
+            operand = {t: min(i for p, i in state.operation_features.producers if p == t) for t in tags.split('+')}
+            action = super().from_str(state, f'{head}({params}')
+            if isinstance(action, TiledFusion):
+                action.set_multi_producers([(t, operand[t]) for t in tags.split('+')], 'all_fused', {})
+            return action
         action_str = action_str.replace(f'({state.producer_tag};', '(')
         return super().from_str(state, action_str)
 
@@ -124,14 +158,25 @@ class TiledFusion(TiledParallelization):
             mask = mask & guard.reshape(-1)
         return mask
 
+    def fused_tag(self, producer_tag: str) -> str:
+        return f'{producer_tag}_{self.consumer_tag}'
+
     def _apply_ready(self, module):
-        transform_TF(
-            module,
-            self.consumer_tag,
-            self.producer_tag,
-            self.new_producer_tag,
-            self.parallel_params,
-        )
+        if self.multi_producers:
+            transform_TF_multi(
+                module,
+                self.consumer_tag,
+                [(tag, self.fused_tag(tag)) for tag, _ in self.multi_producers],
+                self.parallel_params,
+            )
+        else:
+            transform_TF(
+                module,
+                self.consumer_tag,
+                self.producer_tag,
+                self.new_producer_tag,
+                self.parallel_params,
+            )
         transform_tile(module, self.operation_tag, self.tiling_params)
 
     def update_features(self, operation_features: OperationFeatures):
@@ -140,9 +185,12 @@ class TiledFusion(TiledParallelization):
         new_operation_features = operation_features.copy()
         new_operation_features = super().update_features(new_operation_features)
 
-        # NOTE: To change with mutliple producers support
         # NOTE: To change with mutliple uses support
-        new_operation_features.producers = [(self.new_producer_tag, self.producer_operand_idx)]
+        if self.multi_producers:
+            new_operation_features.producers = sorted(
+                ((self.fused_tag(tag), idx) for tag, idx in self.multi_producers), key=lambda p: p[1])
+        else:
+            new_operation_features.producers = [(self.new_producer_tag, self.producer_operand_idx)]
 
         return new_operation_features
 
@@ -153,28 +201,39 @@ class TiledFusion(TiledParallelization):
             - This update modifies the bench features inplace
             - Currently we only support having one use in the containing op
         """
-        prod_feats = state.producer_features.copy()
-
-        self.__update_consumers_and_producers(prod_feats, state)
-
-        self.__record_implicit_tiling(prod_feats, state)
-
-        self.__insert_in_bench_feats(prod_feats, state, bench_feats)
-
-        self.__handle_producer_original_op(bench_feats)
+        if self.multi_producers:
+            # Producers are independent (multi_tf leaves out producers linked to another fused one), so
+            # the single-producer update runs once per producer, in operand order.
+            for tag, idx in sorted(self.multi_producers, key=lambda p: p[1]):
+                source = state.producer_features if tag == self.producer_tag else bench_feats.operations[tag]
+                self.__fuse_producer_features(source.copy(), state, bench_feats, tag, idx)
+        else:
+            self.__fuse_producer_features(
+                state.producer_features.copy(), state, bench_feats, self.producer_tag, self.producer_operand_idx)
 
         self.producer_feats_updated = True
 
-    def __insert_in_bench_feats(self, prod_feats: OperationFeatures, state: OperationState, bench_feats: BenchmarkFeatures):
+    def __fuse_producer_features(self, prod_feats: OperationFeatures, state: OperationState,
+                                 bench_feats: BenchmarkFeatures, producer_tag: str, operand_idx: int):
+        self.__update_consumers_and_producers(prod_feats, state, producer_tag, operand_idx)
+
+        self.__record_implicit_tiling(prod_feats, state, producer_tag, operand_idx)
+
+        self.__insert_in_bench_feats(prod_feats, state, bench_feats, producer_tag, operand_idx)
+
+        self.__handle_producer_original_op(bench_feats, producer_tag)
+
+    def __insert_in_bench_feats(self, prod_feats: OperationFeatures, state: OperationState, bench_feats: BenchmarkFeatures,
+                                producer_tag: str, operand_idx: int):
         # Get insertion position
         insert_idx = None
         for other_prod, other_prod_idx in sorted(state.operation_features.producers, key=lambda p: p[1]):
             if not self.is_tag_fused(other_prod):
                 continue
-            if self.producer_operand_idx == other_prod_idx:
-                assert other_prod == self.producer_tag
+            if operand_idx == other_prod_idx:
+                assert other_prod == producer_tag
                 continue
-            if self.producer_operand_idx < other_prod_idx:
+            if operand_idx < other_prod_idx:
                 insert_idx = bench_feats.operation_tags.index(other_prod)
                 break
 
@@ -182,11 +241,11 @@ class TiledFusion(TiledParallelization):
             insert_idx = bench_feats.operation_tags.index(self.consumer_tag)
 
         # Record new producer and insert its tag
-        bench_feats.operations[self.new_producer_tag] = prod_feats
-        bench_feats.operation_tags.insert(insert_idx, self.new_producer_tag)
+        bench_feats.operations[self.fused_tag(producer_tag)] = prod_feats
+        bench_feats.operation_tags.insert(insert_idx, self.fused_tag(producer_tag))
 
-    def __handle_producer_original_op(self, bench_feats: BenchmarkFeatures):
-        prod_original_feats = bench_feats.operations[self.producer_tag]
+    def __handle_producer_original_op(self, bench_feats: BenchmarkFeatures, producer_tag: str):
+        prod_original_feats = bench_feats.operations[producer_tag]
         prod_producers = set(p for p, _ in prod_original_feats.producers)
 
         # Update producers of original to incluse new producer
@@ -194,8 +253,8 @@ class TiledFusion(TiledParallelization):
         for prod_producer in prod_producers:
             prod_prod_feats = bench_feats.operations[prod_producer]
             prod_prod_feats.consumers.extend([
-                (self.new_producer_tag, i) for c, i in
-                prod_prod_feats.consumers if c == self.producer_tag
+                (self.fused_tag(producer_tag), i) for c, i in
+                prod_prod_feats.consumers if c == producer_tag
             ])
 
         # Remove or update dependents of original op
@@ -203,14 +262,14 @@ class TiledFusion(TiledParallelization):
             # If producer doesn't have other consumers -> remove original op
             assert prod_original_feats.consumers and prod_original_feats.consumers[0][0] == self.consumer_tag, \
                 'Consumer not found in producer features'
-            del bench_feats.operations[self.producer_tag]
-            bench_feats.operation_tags.remove(self.producer_tag)
+            del bench_feats.operations[producer_tag]
+            bench_feats.operation_tags.remove(producer_tag)
             # Remove the original op as a consumer from its producers
             for prod_producer in prod_producers:
                 prod_prod_feats = bench_feats.operations[prod_producer]
                 prod_prod_feats.consumers = [
                     (c, i) for c, i in prod_prod_feats.consumers
-                    if c != self.producer_tag
+                    if c != producer_tag
                 ]
         else:
             # Else -> remove this consumer from the original op
@@ -219,16 +278,17 @@ class TiledFusion(TiledParallelization):
                 if c != self.consumer_tag
             ]
 
-    def __update_consumers_and_producers(self, prod_feats: OperationFeatures, state: OperationState):
+    def __update_consumers_and_producers(self, prod_feats: OperationFeatures, state: OperationState,
+                                         producer_tag: str, operand_idx: int):
         # Fused producer has only this op as a consumer
         # NOTE: To change with mutliple producers support
         # The consumption should be for one result only
         # NOTE: To change with mutliple uses support
         consumer_in_prod = [(c, i) for c, i in prod_feats.consumers if c == self.consumer_tag]
-        prod_in_consumer = [(p, i) for p, i in state.operation_features.producers if p == self.producer_tag]
+        prod_in_consumer = [(p, i) for p, i in state.operation_features.producers if p == producer_tag]
         consumed_results = [
             res_i for (_, res_i), (_, operand_i) in
-            zip(consumer_in_prod, prod_in_consumer) if operand_i == self.producer_operand_idx
+            zip(consumer_in_prod, prod_in_consumer) if operand_i == operand_idx
         ]
         consumed_result = consumed_results[0]
         if len(consumed_results) > 1:
@@ -242,11 +302,12 @@ class TiledFusion(TiledParallelization):
         # NOTE: To change with mutliple producers support
         prod_feats.producers = []
 
-    def __record_implicit_tiling(self, prod_feats: OperationFeatures, state: OperationState):
+    def __record_implicit_tiling(self, prod_feats: OperationFeatures, state: OperationState,
+                                 producer_tag: str, operand_idx: int):
         consumer_feats = state.operation_features
 
         # 1. Get producer result tiling sizes
-        prod_load = (consumer_feats.load_data + consumer_feats.store_data)[self.producer_operand_idx]
+        prod_load = (consumer_feats.load_data + consumer_feats.store_data)[operand_idx]
         consumer_args_tile_sizes = {
             nl.arg: self.parallel_params[i] if self.parallel_params[i] else nl.upper_bound
             for i, nl in enumerate(consumer_feats.nested_loops)
@@ -285,7 +346,7 @@ class TiledFusion(TiledParallelization):
         # 3. Add the tiling as a pre-action in the producer
         pre_tiling = TiledParallelization(
             tile_sizes,
-            operation_tag=self.new_producer_tag,
+            operation_tag=self.fused_tag(producer_tag),
             iterators=[nl.iterator_type.value for nl in prod_feats.nested_loops],
         )
         prod_feats.pre_actions.append(pre_tiling)

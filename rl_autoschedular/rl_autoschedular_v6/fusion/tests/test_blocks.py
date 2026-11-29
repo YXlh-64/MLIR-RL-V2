@@ -115,3 +115,83 @@ def test_block_loads_as_v6_benchmark(built):
     code = Path(out / entry['blocks'][0]['file']).read_text()
     bench = extract_bench_features_from_code('block', code, 1)
     assert len(bench.operation_tags) == 5
+
+
+# Weight-only ops. %var is a lifted buffer (BatchNorm running var), %x the real input.
+# Positions: 0 cst, 1 e1, 2 e (free) | 3 a = var + eps, 4 s = sqrt(a), 5 r = 1/s (weight-only)
+#            | 6 h0 = relu(x), 7 h1 = h0 * r (broadcast), 8 h2 = relu(h1), 9 h3 = h2 + h0
+BN_CHAIN = """#id = affine_map<(d0, d1) -> (d0, d1)>
+#row = affine_map<(d0, d1) -> (d1)>
+#v = affine_map<(d0) -> (d0)>
+module {
+  func.func @main(%var: tensor<64xf32>, %x: tensor<32x64xf32>) -> tensor<32x64xf32> {
+    %cst = arith.constant 1.000000e-05 : f32
+    %e1 = tensor.empty() : tensor<64xf32>
+    %e = tensor.empty() : tensor<32x64xf32>
+    %a = linalg.generic {indexing_maps = [#v, #v], iterator_types = ["parallel"]} ins(%var : tensor<64xf32>) outs(%e1 : tensor<64xf32>) {
+    ^bb0(%i: f32, %o: f32):
+      %r = arith.addf %i, %cst : f32
+      linalg.yield %r : f32
+    } -> tensor<64xf32>
+    %s = linalg.generic {indexing_maps = [#v, #v], iterator_types = ["parallel"]} ins(%a : tensor<64xf32>) outs(%e1 : tensor<64xf32>) {
+    ^bb0(%i: f32, %o: f32):
+      %r = math.sqrt %i : f32
+      linalg.yield %r : f32
+    } -> tensor<64xf32>
+    %rs = linalg.generic {indexing_maps = [#v, #v], iterator_types = ["parallel"]} ins(%s : tensor<64xf32>) outs(%e1 : tensor<64xf32>) {
+    ^bb0(%i: f32, %o: f32):
+      %one = arith.constant 1.000000e+00 : f32
+      %r = arith.divf %one, %i : f32
+      linalg.yield %r : f32
+    } -> tensor<64xf32>
+    %h0 = linalg.generic {indexing_maps = [#id, #id], iterator_types = ["parallel", "parallel"]} ins(%x : tensor<32x64xf32>) outs(%e : tensor<32x64xf32>) {
+    ^bb0(%i: f32, %o: f32):
+      %r = arith.maximumf %i, %cst : f32
+      linalg.yield %r : f32
+    } -> tensor<32x64xf32>
+    %h1 = linalg.generic {indexing_maps = [#id, #row, #id], iterator_types = ["parallel", "parallel"]} ins(%h0, %rs : tensor<32x64xf32>, tensor<64xf32>) outs(%e : tensor<32x64xf32>) {
+    ^bb0(%i: f32, %w: f32, %o: f32):
+      %r = arith.mulf %i, %w : f32
+      linalg.yield %r : f32
+    } -> tensor<32x64xf32>
+    %h2 = linalg.generic {indexing_maps = [#id, #id], iterator_types = ["parallel", "parallel"]} ins(%h1 : tensor<32x64xf32>) outs(%e : tensor<32x64xf32>) {
+    ^bb0(%i: f32, %o: f32):
+      %r = arith.maximumf %i, %cst : f32
+      linalg.yield %r : f32
+    } -> tensor<32x64xf32>
+    %h3 = linalg.generic {indexing_maps = [#id, #id, #id], iterator_types = ["parallel", "parallel"]} ins(%h2, %h0 : tensor<32x64xf32>, tensor<32x64xf32>) outs(%e : tensor<32x64xf32>) {
+    ^bb0(%i: f32, %j: f32, %o: f32):
+      %r = arith.addf %i, %j : f32
+      linalg.yield %r : f32
+    } -> tensor<32x64xf32>
+    return %h3 : tensor<32x64xf32>
+  }
+}
+"""
+
+
+def test_weight_only_ops_are_block_inputs(tmp_path):
+    analysis = plan_blocks(BN_CHAIN, BlockParams(size=3), data_inputs=[[32, 64]])
+    assert analysis.weight_only == [3, 4, 5]
+    assert {p.seed: p.positions for p in analysis.plans} == {8: [6, 7, 8], 9: [6, 8, 9]}
+    assert analysis.skipped_seeds == {'not_enough_producers': 2}            # h0, h1 (r is not a producer)
+
+    path = tmp_path / 'bn_chain.mlir'
+    path.write_text(BN_CHAIN)
+    entry = build_blocks(str(path), str(tmp_path), BlockParams(size=3), [[32, 64]])
+    assert entry['weight_only_ops'] == 3 and entry['failed'] == []
+    block = next(b for b in entry['blocks'] if [6, 7, 8] in b['positions'])
+    code = (tmp_path / block['file']).read_text()
+    assert block['ops_raw'] == 3 and 'math.sqrt' not in code                # the chain is not in the block...
+    assert 'func.func @main(%arg0: tensor<32x64xf32>, %arg1: tensor<64xf32>)' in code   # ...its result is an argument
+
+
+def test_without_input_shapes_every_argument_is_data():
+    analysis = plan_blocks(BN_CHAIN, BlockParams(size=3))
+    assert analysis.weight_only == []
+    assert any(4 in p.positions for p in analysis.plans)                    # sqrt takes a slot
+
+
+def test_input_shapes_must_match_the_last_arguments():
+    with pytest.raises(ValueError, match='not the exported inputs'):
+        plan_blocks(BN_CHAIN, BlockParams(size=3), data_inputs=[[1, 3, 224, 224]])

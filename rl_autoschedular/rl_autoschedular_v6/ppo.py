@@ -6,6 +6,7 @@ interaction between the RL environment and the neural network models.
 """
 
 from datetime import timedelta
+import json
 import torch
 from rl_autoschedular_v6.env import Env
 from rl_autoschedular_v6.model import HiearchyModel as Model
@@ -21,6 +22,7 @@ from rl_autoschedular_v6.utils.file_logger import FileLogger
 from rl_autoschedular_v6.utils.log import print_alert, print_error, print_info, print_success
 from rl_autoschedular_v6.utils.dask_manager import DaskManager
 from rl_autoschedular_v6.fusion.sampling import sample_bench_indices
+from rl_autoschedular_v6.fusion.multi_tf import iteration_summary
 from time import time
 from typing import Optional
 
@@ -134,11 +136,16 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
 
     traj_end_exec_states = time()
 
+    timed_out = [not r for r in results]
     results = [
         (*e.failed_seq(s.transformation_history), float(dm.batch_timeout))
         if not r else r
         for r, s, e in zip(results, states, envs)
     ]
+
+    # Fusion layer: per-iteration TF outcomes, every row (logs/train/tf_actions; fusion/multi_tf.py)
+    fl['train/tf_actions'].append(json.dumps({'step': step, **iteration_summary(
+        [s.transformation_history for s in states], [r[0] for r in results], timed_out)}))
 
     all_rewards, all_speedups, all_exec_times, cache_misses, worker_times = tuple(zip(*results))
     new_cache_data: dict[str, dict[str, int]] = {}

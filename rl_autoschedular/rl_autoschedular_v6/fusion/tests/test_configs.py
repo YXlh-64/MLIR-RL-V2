@@ -60,7 +60,7 @@ def test_flags_data_and_isolation(row):
     assert evaluation['results_dir'] == train['results_dir'] + '_fullmodel_eval'
     assert train['max_num_loops'] == evaluation['max_num_loops']   # same observation shape
     assert evaluation['benchmarks_folder_path'] == 'data/full_models'
-    assert evaluation['eval_json_file'] == f'{BASELINES}/eval_fullmodel.json'
+    assert evaluation['eval_json_file'] == f'{BASELINES}/eval_fullmodel_no_llama.json'   # 81b30e4: llama3_2_1b left out
     if units:
         assert train['benchmarks_folder_path'] == UNITS_DIR
         assert train['json_file'] == f'{BASELINES}/base_train.json'

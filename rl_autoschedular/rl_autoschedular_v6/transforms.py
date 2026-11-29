@@ -170,6 +170,40 @@ def transform_TF(module: Module, consumer_tag: str, producer_tag: str, new_produ
     __run_transform_code_wrapper(module, transform_code)
 
 
+def transform_TF_multi(module: Module, consumer_tag: str, producers: list[tuple[str, str]], tiling_sizes: list[int]):
+    """Tile the consumer with scf.forall and fuse several producers into it (fusion layer, `multi_producer_tf`).
+
+    `producers` = [(producer tag, new tag of its fused clone)] in fusion order (nearest the consumer
+    first). Each `fuse_into_containing_op` takes the containing op returned by the previous one
+    (chained, as scripts/analysis/gap1/b3_diamond_fusion.py). With one producer the script is the
+    one `transform_TF` builds.
+    """
+    if all([a == 0 for a in tiling_sizes]):
+        return
+
+    lines = [
+        f'    %op_{consumer_tag} = transform.structured.match attributes{{tag = "{consumer_tag}"}} in %arg1 : (!transform.any_op) -> !transform.any_op\n',
+        f'    %tiled_op_{consumer_tag}, %forall_0 = transform.structured.tile_using_forall %op_{consumer_tag} tile_sizes {str(tiling_sizes)} : (!transform.any_op) -> (!transform.any_op, !transform.any_op)\n',
+    ]
+    for k, (producer_tag, new_tag) in enumerate(producers):
+        lines += [
+            f'    %op_{producer_tag} = transform.structured.match attributes{{tag = "{producer_tag}"}} in %arg1 : (!transform.any_op) -> !transform.any_op\n',
+            f'    %fused_{k}, %forall_{k + 1} = transform.structured.fuse_into_containing_op %op_{producer_tag} into %forall_{k} : (!transform.any_op, !transform.any_op) -> (!transform.any_op, !transform.any_op)\n',
+            f'    %fused_tag_{k} = transform.param.constant "{new_tag}" -> !transform.any_param\n',
+            f'    transform.annotate %fused_{k} "tag" = %fused_tag_{k} : !transform.any_op, !transform.any_param\n',
+        ]
+    transform_code = (
+        f'\nmodule attributes {{transform.with_named_sequence}} {{\n'
+        f'  transform.named_sequence @__transform_main(%arg1: !transform.any_op {{transform.readonly}}) {{\n'
+        + ''.join(lines) +
+        f'    transform.yield\n'
+        f'  }}\n'
+        f'}}\n'
+    )
+
+    __run_transform_code_wrapper(module, transform_code)
+
+
 def transform_decompose(module: Module, operation_tag: str):
     """Apply decomposition transformation to an operation.
 

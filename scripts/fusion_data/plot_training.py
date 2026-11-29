@@ -1,6 +1,8 @@
 """Training curves of the A-D+ rows from their logs (no job needed; light, runs anywhere).
 
     python scripts/fusion_data/plot_training.py [OUT_DIR]     (default /scratch/mh8826/fusion_runs/plots)
+    python scripts/fusion_data/plot_training.py --set blocks7 [OUT_DIR]   (rows A, B, C of blocks7;
+                                                              default /scratch/mh8826/fusion_runs/plots_blocks7)
 
 Reads <run>/logs/train/final_speedup (one value per episode, bench_count=64 episodes per iteration).
 Per iteration: geometric-mean speedup and share of episodes faster than the baseline, smoothed over
@@ -16,6 +18,8 @@ import matplotlib.pyplot as plt
 
 RUNS = "/scratch/mh8826/fusion_runs"
 ROWS = ["A", "A_prime", "C", "D", "D_plus"]
+RUN_DIR = {"units": lambda row: f"{RUNS}/fusion_{row}_agent", "blocks7": lambda row: f"{RUNS}/blocks7_{row}"}
+SET_ROWS = {"units": ROWS, "blocks7": ["A", "B", "C"]}
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]   # categorical slots 1-5, fixed order
 TEXT, TEXT2 = "#191919", "#666666"
 PER_ITER, SMOOTH = 64, 20
@@ -43,15 +47,15 @@ def smooth_log(xs, k=SMOOTH):
     return [math.exp(x) for x in smooth([math.log(x) if x > 0 else float("nan") for x in xs], k)]
 
 
-def main(out):
+def main(out, row_set="units"):
     os.makedirs(out, exist_ok=True)
     plt.rcParams.update({"font.size": 9, "text.color": TEXT, "axes.labelcolor": TEXT2,
                          "xtick.color": TEXT2, "ytick.color": TEXT2, "axes.edgecolor": "#cccccc"})
     fig, (ax, bx) = plt.subplots(1, 2, figsize=(13, 4.8))
     lines = ["| row | iterations | geomean speedup, first 50 it. | geomean speedup, last 50 it. | "
              "episodes faster than baseline, last 50 it. |", "|---|---|---|---|---|"]
-    for row, c in zip(ROWS, COLORS):
-        p = f"{RUNS}/fusion_{row}_agent/logs/train/final_speedup"
+    for row, c in zip(SET_ROWS[row_set], COLORS):
+        p = f"{RUN_DIR[row_set](row)}/logs/train/final_speedup"
         if not os.path.exists(p):
             continue
         gm, win = per_iteration(p)
@@ -86,4 +90,8 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else f"{RUNS}/plots")
+    argv = sys.argv[1:]
+    row_set = "units"
+    if argv[:1] == ["--set"]:
+        row_set, argv = argv[1], argv[2:]
+    main(argv[0] if argv else f"{RUNS}/plots" + ("" if row_set == "units" else f"_{row_set}"), row_set)

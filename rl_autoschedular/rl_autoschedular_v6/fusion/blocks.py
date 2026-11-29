@@ -7,7 +7,7 @@ multi-producer ops survived), and blocks come from the new models
 (data/fusion_units/models.json), never from data/ops_and_blocks or eval models.
 
 1. Parse as `units.analyze` does. Candidates = `units._sequence` (no free ops,
-   weights, timing ops). Seeds = candidates holding >= 1 AstDumper-tagged Linalg op.
+   weights, timing ops) minus weight-only ops (see 4). Seeds = candidates holding >= 1 AstDumper-tagged Linalg op.
 2. Producers of a candidate = candidates defining its operands, in operand order
    (own ins, then outs, then values read inside its regions), deduplicated.
 3. Block size = Linalg ops the AstDumper numbers in the extracted file, which
@@ -19,6 +19,10 @@ multi-producer ops survived), and blocks come from the new models
    stop at total == size. Non-Linalg candidates (reshapes, slices, ...) cost 0, so
    edges are followed through them. Total < size when the queue is empty: the
    seed is skipped (`not_enough_producers`).
+   Weight-only ops (every input transitively from weights: tensor constants, free
+   ops, and function arguments that are not real model inputs, e.g. BatchNorm
+   eps->sqrt->reciprocal chains on lifted buffers) are not candidates: their
+   results become block arguments and never take a block slot.
 5. Plans grouped by `units._signature`; weight = occurrences. One file per
    signature (`extract_unit` on the first occurrence, up to 2 more tried on an
    extraction error). A block whose extracted file does not have exactly `size`
@@ -35,7 +39,8 @@ import os
 from rl_autoschedular_v6.fusion.classify import classify_text
 from rl_autoschedular_v6.fusion.eval_set import excluded_names
 from rl_autoschedular_v6.fusion.unit_extract import (
-    UnitSkip, _free_closure, extract_unit, free_positions, op_pos, public_function, stamp_positions, value_pos,
+    UnitSkip, _free_closure, extract_unit, free_positions, is_tensor, op_pos, public_function, stamp_positions,
+    value_pos,
 )
 from rl_autoschedular_v6.fusion.units import EvalModelLeakage, _sequence, _signature, _unit_stats, model_name
 from rl_autoschedular_v6.fusion.views import BackendError, parse_module, tag_module, walk_ops
@@ -70,6 +75,7 @@ class BlockAnalysis:
     plans: list[Plan]
     skipped_seeds: dict[str, int]
     model_op_names: set[str]
+    weight_only: list[int]   # body positions of weight-only ops (block inputs, never in a block)
 
 
 # ---------------------------------------------------------------- growth (pure)
@@ -116,8 +122,56 @@ def _producers(op, candidates: set[int]) -> list[int]:
     return found
 
 
-def plan_blocks(code: str, params: BlockParams) -> BlockAnalysis:
-    """Every seed's block plan (with signature) and the skip reasons."""
+def _data_args(entry_block, data_inputs: list[list[int]] | None) -> set[int]:
+    """Indices of the function arguments that are real model inputs.
+
+    torch.export lifts buffers (BatchNorm running stats, causal masks) to arguments placed
+    BEFORE the user inputs, so the inputs are the last len(data_inputs) arguments; their
+    shapes must match `data_inputs` (export_log.json). None: every argument is an input."""
+    from mlir.ir import RankedTensorType
+
+    args = list(entry_block.arguments)
+    if data_inputs is None:
+        return set(range(len(args)))
+    tail = args[len(args) - len(data_inputs):] if data_inputs else []
+    shapes = [list(RankedTensorType(a.type).shape) if is_tensor(a) else None for a in tail]
+    if len(args) < len(data_inputs) or shapes != [list(s) for s in data_inputs]:
+        raise ValueError(f'last {len(data_inputs)} function arguments have shapes {shapes}, '
+                         f'not the exported inputs {data_inputs}')
+    return set(range(len(args) - len(data_inputs), len(args)))
+
+
+def _weight_only(body: list, seq: list[int], free: set[int], data_args: set[int], entry_block) -> set[int]:
+    """Sequence ops whose every input (incl. values read in regions) comes from tensor constants,
+    free ops, other weight-only ops or non-input function arguments."""
+    from mlir.ir import BlockArgument
+
+    weights = {p for p, op in enumerate(body[:-1])
+               if op.operation.name == 'arith.constant' and is_tensor(op.results[0])}
+    found: set[int] = set()
+    for p in seq:   # body order: producers are decided first
+        ok = True
+        for inner in walk_ops(body[p], lambda _: True):
+            for v in inner.operands:
+                if BlockArgument.isinstance(v) and BlockArgument(v).owner == entry_block:
+                    ok = BlockArgument(v).arg_number not in data_args
+                else:
+                    q = value_pos(v)
+                    ok = q == p or q in free or q in weights or q in found
+                if not ok:
+                    break
+            if not ok:
+                break
+        if ok:
+            found.add(p)
+    return found
+
+
+def plan_blocks(code: str, params: BlockParams, data_inputs: list[list[int]] | None = None) -> BlockAnalysis:
+    """Every seed's block plan (with signature) and the skip reasons.
+
+    `data_inputs`: shapes of the real model inputs (the last function arguments); the other
+    arguments are weights. None: every argument is a model input."""
     from mlir.ir import Context
 
     with Context():
@@ -128,7 +182,8 @@ def plan_blocks(code: str, params: BlockParams) -> BlockAnalysis:
         body = list(entry_block.operations)
         stamp_positions(body)
         free = free_positions(body)
-        seq = _sequence(body)
+        weight_only = _weight_only(body, _sequence(body), free, _data_args(entry_block, data_inputs), entry_block)
+        seq = [p for p in _sequence(body) if p not in weight_only]
         candidates = set(seq)
 
         tags_at: dict[int, list[str]] = {}
@@ -163,7 +218,7 @@ def plan_blocks(code: str, params: BlockParams) -> BlockAnalysis:
             seen[key] = seed
             plans.append(Plan(seed, positions, _signature(body, positions, entry_block)))
         names = {v.name for v in graph.ops.values()}
-    return BlockAnalysis(plans, skipped, names)
+    return BlockAnalysis(plans, skipped, names, sorted(weight_only))
 
 
 # ---------------------------------------------------------------- files + manifest
@@ -177,8 +232,9 @@ def _non_init_multi_producer_ops(unit_code: str) -> int:
     return sum(len(p) >= 2 for p in producers.values())
 
 
-def build_blocks(path: str, out_dir: str, params: BlockParams) -> dict:
-    """Write one block per distinct signature of `path`; return its manifest entry."""
+def build_blocks(path: str, out_dir: str, params: BlockParams, data_inputs: list[list[int]] | None = None) -> dict:
+    """Write one block per distinct signature of `path`; return its manifest entry.
+    `data_inputs`: see `plan_blocks`."""
     from rl_autoschedular_v6.fusion.mlir_io import read_mlir
 
     name = model_name(path)
@@ -186,7 +242,7 @@ def build_blocks(path: str, out_dir: str, params: BlockParams) -> dict:
         raise EvalModelLeakage(f'{name} is an evaluation model ({params.eval_set}); refusing to build training blocks')
 
     code = read_mlir(path)
-    analysis = plan_blocks(code, params)
+    analysis = plan_blocks(code, params, data_inputs)
     groups: dict[str, list[Plan]] = {}
     for plan in analysis.plans:
         groups.setdefault(plan.signature, []).append(plan)
@@ -225,6 +281,8 @@ def build_blocks(path: str, out_dir: str, params: BlockParams) -> dict:
         'seeds_reaching_size': len(analysis.plans),
         'distinct_signatures': len(groups),
         'skipped_seeds': analysis.skipped_seeds,
+        'data_inputs': data_inputs,
+        'weight_only_ops': len(analysis.weight_only),
         'blocks': blocks,
         'failed': failed,
         'blocks_with_multi_producer_op': sum(b['multi_producer_ops_non_init'] > 0 for b in blocks),

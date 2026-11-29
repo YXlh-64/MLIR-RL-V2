@@ -611,6 +611,119 @@ Run (login node):
 
 Not run: `blocks.sbatch`, `baselines_blocks7.sbatch`, `split`, `bench-json`, training and evaluation (commands in COMMANDS.md §8).
 
+### 2026-11-30 — rows blocks7 A, B, C (three agents on the 7-op blocks) + multi-producer TF
+Goal: train three agents for 1,200 iterations each on the same resources, then compare them:
+- A: the v5 agent on the new blocks;
+- B: fusion, TF on `producers[-1]`;
+- C: fusion, TF on all producers.
+Nothing was submitted by Claude.
+
+**1. Block split: weight-only ops are block inputs** (`fusion/blocks.py`, `build_blocks.py`)
+- torch-mlir lifts buffers (BatchNorm running stats, causal masks) to function arguments placed BEFORE the user
+  inputs. The real inputs are therefore the last `len(inputs)` arguments of `raw/export_log.json`. Checked on all
+  33 exports: the shapes match in every one. The builder checks them per model; a mismatch goes to `build_errors.json`.
+- Weight-only op: every value it reads (including inside its regions) comes from a tensor constant, a free op,
+  another weight-only op or a non-input argument. These ops are not block candidates, so `extract_unit` makes their
+  results block arguments and they take no slot. Manifest: `data_inputs`, `weight_only_ops`.
+- The old trial output was moved to `data/fusion_blocks7_trial_resnet18/` (not deleted).
+- resnet18 rebuilt (login node):
+  `[ok] resnet18: 125 seeds reach size -> 100 signatures -> 100 blocks, 0 failed, 141 weight-only ops,
+  skipped seeds {'not_enough_producers': 6}, multi-producer (non-init) 37/100 (37%), incl. init 48/100 (48%)`
+  (before: 93 blocks, 64 seeds skipped).
+- Tests (`test_blocks.py`, +3): an inline BatchNorm-chain model with the chain as a block argument; without input
+  shapes every argument is data; input shapes that don't match the export log are rejected.
+
+**2. Data chain and training scripts**
+- `scripts/fusion_data/run_blocks7.sh`: build (all enabled + validated models) → baselines, and split (after the
+  build) → bench-json, chained with afterok through `blocks.sbatch`, `baselines_blocks7.sbatch` and `step.sbatch`.
+- `scripts/fusion_data/train_blocks7.sh`: rows A, B, C through `submit.sh` with `--partition=compute
+  --constraint=bergamo --cpus-per-task=64 --mem=32G --time=3-00:00:00`, afterok on the latest bench-json job (no
+  dependency if that job already COMPLETED and `base_train.json` exists). Job ids go to
+  `/scratch/mh8826/fusion_runs/blocks7_jobs.txt`.
+- `status_blocks7.sh` (jobs, data, baselines, iterations, TF outcomes), `tf_stats.py` (TF outcomes per row),
+  `plot_training.py --set blocks7` (curves in `/scratch/mh8826/fusion_runs/plots_blocks7/`; the default set is unchanged).
+- CPU split checked:
+  - `submit.sh` exports `EXEC_WORKERS=8 OMP_NUM_THREADS=8` and `.env` sets neither.
+  - `baselines_blocks7.sbatch` gets `OMP_NUM_THREADS=8` through `_env.sh` → `_threads.sh`.
+  - The baselines time one block at a time, while training runs 8 programs at once (same as the units baselines).
+  - Not affected: the `OMP_NUM_THREADS=1` in `transforms.py` (transform subprocess only) and `OMP_NUM_THREADS=12`
+    in `dask_manager.py` (multi-node Dask path, not used by these single-node configs).
+
+**3. New flag `fusion.multi_producer_tf`** (default off; in `MODULE_FLAGS`)
+- `transforms.transform_TF_multi`: tile the consumer with `tile_using_forall`, then chained
+  `fuse_into_containing_op`, each into the forall the previous fuse returned (as `b3_diamond_fusion.py`), nearest
+  producer first; each clone is tagged `<producer>_<consumer>`.
+- `actions/tiled_fusion.py`:
+  - optional extra `multi_producers` (fusion order, primary included); `__str__` = `TPF(t1+t2;…)`; `from_str` parses it;
+  - the per-producer feature update (consumers/producers, implicit-tiling pre-action, insertion in `operation_tags`,
+    original op removed or kept) runs once per fused producer;
+  - the consumer's `producers` = every fused clone, sorted by operand index;
+  - with `multi_producers` absent, every code path and string is the v5 one.
+- `fusion/multi_tf.py`, choice of producers:
+  - the primary (v5's, or `producer_select`'s), then the other distinct producers in operand order;
+  - left out, `linked` (user decision 2): a producer that is a producer of a selected one, or the reverse;
+  - left out, `multi_use` (added after the smoke check, see below): an extra producer whose result has a user other
+    than this consumer (another op, or the return);
+  - the primary is never changed, so the agent's observation is unchanged.
+- **Fallback (user decision 1), decided at step time.** `Env.step` (behind the flag) dry-runs the all-producer TF on
+  the benchmark code with this op's earlier actions applied; the dry run is cached. If it fails, the action becomes
+  exactly the v5 TF on the primary.
+  - Why step time and not apply time: `Env.step` updates the features (it inserts the fused clones, which the agent
+    schedules next) before the sequence is applied. Falling back at apply time would leave clones in the features
+    that do not exist in the IR.
+  - A TF that then fails when applied is a failure (−5), as in v5.
+  - Cost: one transform call (~0.2 s on a block) per new (benchmark, op, history, tiles, producers) key.
+- **Logging, every row:** `ppo.collect_trajectory` appends one JSON line per iteration to
+  `<run>/logs/train/tf_actions`.
+  - Outcome per TF action: `all_fused` / `fallback_primary` / `primary_only`, or `failed:<mode>` (reward −5 when
+    applied), `not_applied` (an earlier action of the same op failed), `timeout`.
+  - Extras fused / left out (linked) / left out (multi-use) / dropped (fallback) by edge class, and extras per TF
+    action. `failed` is read from the −5 reward, so it works in thread and Dask mode.
+  - Not logged: the multi-node `distributed.py` path (unused by these configs) and evaluation runs.
+- Tests: `fusion/tests/test_multi_tf.py` (9).
+  - Flag off: the action and its features are exactly v5.
+  - diamond (c ← p1, p2) and matmul_fill_bias (matmul ← relu on `ins`, fill on `outs`): every fused clone is inside
+    the scf.forall, the originals are left unused (as v5 TF; removed when lowered), and the output is allclose to
+    the original (`check.py`).
+  - Also covered: fallback, `from_str` round trip, linked and multi-use selection, outcome/reward alignment, the flag.
+  - `test_regression_v5.py`: 9 passed (none skipped).
+
+**4. Configs** `config/fusion/blocks7_{A,B,C}.json` (+ `_eval_fullmodel` twins)
+- Copies of `A_blocks7.json`: `nb_iterations` 1200, seed 42, `data/fusion_blocks7` data and baselines,
+  `sampling_weights ""`, results `/scratch/mh8826/fusion_runs/blocks7_<row>`.
+- Flags (`producer_select` off in all three):
+  - A: prefuse off, `multi_producer_tf` off;
+  - B: prefuse on, `multi_producer_tf` off;
+  - C: prefuse on, `multi_producer_tf` on.
+- All six load through the v6 `Config` with these flags.
+
+**5. test_configs fix:** commit 81b30e4 moved the eval configs to `eval_fullmodel_no_llama.json` but missed
+`B_eval_fullmodel.json` (row B is never trained). Changed the expected path in `test_configs.py` and that one line
+in `B_eval_fullmodel.json` (2 lines in total).
+
+**Smoke check** (`scripts/fusion_data/smoke_multi_tf.py`, login node, 100 resnet18 blocks, prefused)
+- Setup: each op where TF is allowed, with parallel loops tiled to min(8, ub/2) and to min(32, ub/2); 950 TF cases.
+  Reports in `/scratch/mh8826/fusion_runs/smoke_multi_tf/`.
+- Flag off (v5 TF): 942 applied, 8 failed.
+- Flag on:
+  - 60 `all_fused`, 882 `primary_only`, 0 `fallback_primary`, 8 `failed:primary_only` (the same 8 as v5: an MLIR
+    assertion in the transform interpreter, e.g. resnet18_block7_96 operation_5);
+  - extras fused: init 36, partial 24; left out as multi-use: partial 44, red 6; left out as linked: 0.
+- First run, before the multi-use rule: 110 `all_fused`, and 4 of the 20 allclose-checked results were wrong.
+- **Correctness, all 60 `all_fused` results checked with `check.py`: 33 allclose, 27 not.**
+  - All 27 are also wrong with the plain v5 TF on the same primary producer, and in all 27 that primary has another
+    user (it is returned as a live-out of the block).
+  - Multi-producer TF was never worse than v5 (2 cases: v5 wrong, multi right).
+  - Example: resnet18_block7_31, conv ← relu (producers `[fill, relu]`, so `producers[-1]` = relu). TF on the relu,
+    tiling only the output channels: the conv output is right but the returned relu value is wrong (max abs error
+    1.5). Removing the relu from the return makes it exact. Other blocks give garbage values (up to ~1e38).
+  - **This is an existing v5 TF bug** (fusing a producer whose result is also used outside the forall), so it
+    affects rows A, B and C alike. `execution.py` does not compare outputs, so such programs are timed and rewarded
+    in training. Not fixed here: fixing it changes v5 behaviour.
+
+Run (login node): py_compile of all v6 and `scripts/fusion_data` files ok; pytest `fusion/tests` 156 passed;
+`build_blocks.py build --only resnet18`; smoke check (2 runs). Not run: any sbatch job, training, evaluation.
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

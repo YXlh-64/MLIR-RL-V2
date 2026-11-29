@@ -20,13 +20,14 @@ class FusionConfig:
     prefuse: bool = False          # M2: green pre-fusion of every loaded benchmark
     producer_select: bool = False  # M4: TF gets the best data producer instead of producers[-1]
     tile_guard: bool = False       # M5: mask TF tile sizes with high recomputation / L2 overflow
+    multi_producer_tf: bool = False  # TF fuses every (non-chained) producer of the consumer, not only the primary
     tile_guard_params: dict = field(default_factory=dict)  # M5 thresholds (validated in tile_guard.py)
     units: dict = field(default_factory=dict)  # M3 offline builder parameters (validated in units.py)
     sampling_weights: str = ''     # JSON {benchmark: weight}; '' = uniform, as v5 (fusion/sampling.py)
 
     # Switches that make Benchmarks.__init__ call apply_fusion. sampling_weights is not one:
     # it is read where the iteration's benchmarks are drawn (fusion/sampling.py).
-    MODULE_FLAGS = ('prefuse', 'producer_select', 'tile_guard')
+    MODULE_FLAGS = ('prefuse', 'producer_select', 'tile_guard', 'multi_producer_tf')
 
     @property
     def any_enabled(self) -> bool:

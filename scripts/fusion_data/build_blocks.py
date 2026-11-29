@@ -2,7 +2,9 @@
 
 Runs in MLIR-ENV. Models: enabled in the control file (data/fusion_units/models.json)
 with validation.json ok, read from data/fusion_units/raw/<model>_linalg.mlir.
-The leakage guard is always on (config/fusion/eval_set.json). Paths derive from
+The leakage guard is always on (config/fusion/eval_set.json). Real model inputs = the
+last function arguments, with the shapes in raw/export_log.json; the other arguments
+(lifted buffers) are weights, and ops computed only from weights are block inputs. Paths derive from
 --size N: data/fusion_blocks<N>/ and results/fusion_blocks<N>_results/.
 
   build       blocks/<model>_block<N>_<k>.mlir + blocks/blocks_manifest.json (updated after
@@ -72,6 +74,7 @@ def build(args, p: dict[str, Path]) -> None:
         raise SystemExit(f'{p["manifest"]} was built with {manifest["params"]}, not {params.__dict__}')
     only = {x for x in args.only.split(',') if x}
     errors = []
+    export_log = json.loads((RAW / 'export_log.json').read_text())
 
     for m in enabled_models(control):
         name = m['name']
@@ -85,7 +88,8 @@ def build(args, p: dict[str, Path]) -> None:
             raise SystemExit(f'{name}: block files exist without a manifest entry (or --force): {leftovers[:3]}... '
                              'remove them yourself, then re-run')
         try:
-            entry = build_blocks(str(RAW / f'{name}_linalg.mlir'), str(p['blocks']), params)
+            inputs = export_log[name]['inputs']   # KeyError -> build_errors.json
+            entry = build_blocks(str(RAW / f'{name}_linalg.mlir'), str(p['blocks']), params, inputs)
         except Exception as e:   # one failing model must not stop the others
             errors.append({'model': name, 'error': type(e).__name__, 'message': str(e)[:2000]})
             print(f'[error] {name}: {type(e).__name__}: {str(e)[:300]}')
@@ -94,7 +98,7 @@ def build(args, p: dict[str, Path]) -> None:
         p['manifest'].write_text(json.dumps(manifest, indent=1))
         n = len(entry['blocks'])
         print(f'[ok] {name}: {entry["seeds_reaching_size"]} seeds reach size -> {entry["distinct_signatures"]} signatures '
-              f'-> {n} blocks, {len(entry["failed"])} failed, skipped seeds {entry["skipped_seeds"]}, '
+              f'-> {n} blocks, {len(entry["failed"])} failed, {entry["weight_only_ops"]} weight-only ops, skipped seeds {entry["skipped_seeds"]}, '
               f'multi-producer (non-init) {_share(entry["blocks_with_multi_producer_op"], n)}, '
               f'incl. init {_share(entry["blocks_with_multi_producer_op_incl_init"], n)}, '
               f'missing op names {entry["missing_op_names"]}')

@@ -68,6 +68,10 @@ class Env:
         # Update the state infos to reflect the transformation
         action_failed = False
         try:
+            # Fusion layer (multi_producer_tf): choose the producers TF fuses before features change. No-op when off.
+            if load_fusion_config().multi_producer_tf and isinstance(action, TiledFusion):
+                from rl_autoschedular_v6.fusion.multi_tf import resolve
+                resolve(action, next_state, self.benchmark_data)
             self.__update_state_infos(next_state, action)
         except Exception as e:
             seq_str = '\n'.join([str(list(map(str, op_seq))) for op_seq in state.transformation_history])

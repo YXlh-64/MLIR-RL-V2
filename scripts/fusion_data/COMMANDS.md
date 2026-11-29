@@ -151,3 +151,42 @@ Training and full-model evaluation:
 bash scripts/fusion_data/submit.sh --cpus-per-task=64 --mem=16G scripts/train/train.sh config/fusion/A_blocks7.json
 bash scripts/fusion_data/submit.sh --cpus-per-task=64 scripts/eval/eval_fullmodel.sh --checkpoints-dir /scratch/mh8826/fusion_runs/fusion_A_blocks7_agent/models --checkpoint N --jobs 4 config/fusion/A_blocks7_eval_fullmodel.json
 ```
+
+## 9. Rows blocks7 A, B, C: three agents on the 7-op blocks, 1,200 iterations each (added 2026-11-30)
+Supersedes the single-row commands of §8 (A_blocks7 stays as it was; use these rows).
+| row | config | prefuse | producer_select | multi_producer_tf |
+|---|---|---|---|---|
+| A: v5 agent on the new blocks | `config/fusion/blocks7_A.json` | off | off | off |
+| B: fusion, producers[-1] | `config/fusion/blocks7_B.json` | on | off | off |
+| C: fusion, all producers | `config/fusion/blocks7_C.json` | on | off | on |
+
+All three: data `data/fusion_blocks7/blocks`, baselines `results/fusion_blocks7_results/baselines/mlir/base_{train,val}.json`,
+uniform sampling, seed 42, `nb_iterations` 1200, results `/scratch/mh8826/fusion_runs/blocks7_<row>`;
+jobs on compute + bergamo, 64 cores (8 programs x 8 OpenMP threads via submit.sh), 32G, 3 days.
+
+Two commands, in order (login node, repo root). The second can be run right after the first: the trainings wait
+for the data chain (afterok).
+```bash
+cd /scratch/mh8826/MLIR-RL
+bash scripts/fusion_data/run_blocks7.sh     # build (all models) -> baselines -> split + bench-json
+bash scripts/fusion_data/train_blocks7.sh   # 3 trainings, afterok on bench-json; prints the job ids
+```
+Progress:
+```bash
+squeue -u $USER                                   # pending / running jobs
+bash scripts/fusion_data/status_blocks7.sh        # jobs, data, baselines, iterations, TF outcomes per row
+tail -f logs/train_<jobid>.out                    # one training's log
+python3 scripts/fusion_data/plot_training.py --set blocks7   # -> /scratch/mh8826/fusion_runs/plots_blocks7/training_curves.png
+python3 scripts/fusion_data/tf_stats.py --last 50 /scratch/mh8826/fusion_runs/blocks7_{A,B,C}   # TF outcomes, last 50 it.
+```
+Job ids: `/scratch/mh8826/fusion_runs/blocks7_jobs.txt`. A failed data job leaves the rest pending with reason
+`DependencyNeverSatisfied`: fix it, `scancel` the pending ones, re-run the two scripts (build and baselines resume).
+Checkpoints: `/scratch/mh8826/fusion_runs/blocks7_<row>/models/model_<step>.pt` every 50 iterations.
+Full-model evaluation afterwards (N = a checkpoint, e.g. 1200):
+```bash
+for row in A B C; do
+  bash scripts/fusion_data/submit.sh --cpus-per-task=64 scripts/eval/eval_fullmodel.sh --checkpoints-dir /scratch/mh8826/fusion_runs/blocks7_$row/models --checkpoint N --jobs 4 config/fusion/blocks7_${row}_eval_fullmodel.json
+done
+```
+Smoke check of multi-producer TF (login, no job; ~10 min for 100 blocks):
+`CONFIG_FILE_PATH=config/fusion/blocks7_C.json python scripts/fusion_data/smoke_multi_tf.py --limit 100 --check 20 --out <json>`
