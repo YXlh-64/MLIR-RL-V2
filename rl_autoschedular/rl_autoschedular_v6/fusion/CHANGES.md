@@ -552,6 +552,65 @@ Other:
   printed at job start). Expected start-up for 8,093 blocks: ~30 min.
 - User cancelled all pending evals (eval_compare 20261126_1631) at the same time.
 
+### 2026-11-30 — new row A_blocks7 (producer-keeping 7-op blocks from the new models)
+Why: the old blocks (`data_utils/extract/extract_blocks.py`) follow ONE backward consumer→producer path in
+windows of 5 (stride 3) and turn every other producer into a function argument, so 0 multi-producer ops survive
+(check A2). They also come from the eval models. The new blocks keep the same split (each block grown backward
+from a seed consumer) but keep every producer that fits, and come only from the training models of
+`data/fusion_units/models.json`.
+
+Added (no existing file changed except this one and `scripts/fusion_data/COMMANDS.md`, new section 8):
+- `fusion/blocks.py`: `BlockParams(size=7, skip_pure_elementwise=False, eval_set='')` (`from_dict` rejects
+  unknown keys), `grow` (pure growth function), `plan_blocks`, `build_blocks`. Reuses `units._sequence`,
+  `_signature`, `_unit_stats`, `EvalModelLeakage`; `unit_extract._free_closure`, `extract_unit`; `views.tag_module`.
+  Algorithm:
+  - Seeds = sequence ops holding ≥ 1 AstDumper-tagged Linalg op.
+  - Producers in operand order: own ins, then outs, then values read in regions.
+  - Breadth-first growth, adding a producer if the total stays ≤ size; overshooting producers are skipped.
+    Non-Linalg candidates cost 0, so growth goes through reshapes and pads.
+  - Grouped by signature; weight = occurrences.
+- `fusion/tests/test_blocks.py` (10 tests, `residual_stack`, size 5): plans per seed, skips, signatures, weights
+  [1,1,1,2,2], timed `@main` with exactly 5 ops, multi-producer consumer kept, overshoot skip (pure),
+  `skip_pure_elementwise`, leakage guard, unknown params, never overwrite, loads through the AstDumper (5 tags).
+- `scripts/fusion_data/build_blocks.py` with three subcommands:
+  - `build`: also writes `build_errors.json`, overwritten every run.
+  - `split`: the units split restricted to the blocks models (`--new-split`: `split.split_models`).
+  - `bench-json`: reuses `split.bench_json`.
+  - Paths derive from `--size`: `data/fusion_blocks<N>/`, `results/fusion_blocks<N>_results/`.
+- `scripts/fusion_data/sbatch/blocks.sbatch`, `baselines_blocks7.sbatch` (64 cores, timeout 300, `all_blocks.json`).
+- `config/fusion/A_blocks7.json`: A_prime.json with the blocks7 data and baselines, tags `fusion_A_blocks7`,
+  `sampling_weights ""` (uniform, as row A), no fusion module on; results in
+  `/scratch/mh8826/fusion_runs/fusion_A_blocks7_agent`. `A_blocks7_eval_fullmodel.json`: its full-model eval twin.
+  Not added to `test_configs.py` ROWS (as asked); both files load through the v6 `Config`/`load_fusion_config`.
+
+Decisions (agreed with the user):
+- Size = Linalg ops the AstDumper numbers in the extracted file, counting the free ops `extract_unit` clones in.
+  It is counted over the UNION of the positions' free closures: a zero fill shared by several matmuls is cloned
+  once, so it counts once. Every written block is checked: `ops_raw == size`, else rejected (`failed`), never written.
+- Two seeds cannot give the same position set (the seed is in its block and every other op is its ancestor;
+  equal sets would need a cycle). Bookkeeping is per occurrence (`seeds`, `positions`, weight = occurrences);
+  a duplicate set raises.
+- Extraction error (`UnitSkip`/`BackendError`): up to 2 more occurrences tried. Size mismatch: final.
+- `fusion.blocks` is not a config section (`FusionConfig` rejects unknown keys). Block params come from the CLI
+  and are recorded in the manifest's `params`; a rerun with different params is refused.
+- A failing model stays out of the manifest (retried next run) and goes to `build_errors.json`.
+- **Headline multi-producer share uses non-init producers (R4 / A1′)**: `blocks_with_multi_producer_op` counts
+  blocks with a consumer having ≥ 2 distinct producers over non-`init` edges.
+  `_unit_stats`' `multi_producer_ops` also counts the fill→matmul init edge; it is kept as
+  `blocks_with_multi_producer_op_incl_init`, and both are printed.
+
+Run (login node):
+- `py_compile` of all v6 and `scripts/fusion_data` files: ok.
+- pytest `fusion/tests`: 139 passed, 5 failed. The 5 failures (`test_configs.py::test_flags_data_and_isolation[A, A_prime, C, D, D_plus]`)
+  were already there: commit 81b30e4 switched the eval configs to `eval_fullmodel_no_llama.json` without
+  updating the test. Not fixed here.
+- `build_blocks.py build --only resnet18` (14 s): 128 seeds reach size, 93 signatures, 93 blocks, 0 failed;
+  64 seeds skipped (`not_enough_producers`: BatchNorm parameter chains on weights, the stem conv, the classifier
+  head). Multi-producer (non-init) 37/93 (40%), incl. init 45/93 (48%), no missing op names.
+  Output in `data/fusion_blocks7/` (resnet18 only).
+
+Not run: `blocks.sbatch`, `baselines_blocks7.sbatch`, `split`, `bench-json`, training and evaluation (commands in COMMANDS.md §8).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

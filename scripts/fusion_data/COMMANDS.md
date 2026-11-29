@@ -128,3 +128,26 @@ Held-out unit validation (`base_val.json`), optional:
 ```bash
 bash scripts/fusion_data/submit.sh --cpus-per-task=64 --mem=16G scripts/eval/eval.sh config/fusion/D.json --checkpoint N   # same for A_prime, C, D_plus
 ```
+
+## 8. Row A_blocks7: producer-keeping 7-op blocks from the new models (added 2026-11-30)
+Blocks grown backward from each seed consumer, keeping every producer that fits, exactly 7 Linalg ops each
+(`fusion/blocks.py`). Built from the training models of `data/fusion_units/models.json` (leakage guard on).
+Not submitted yet. resnet18 is already built (login node, 2026-11-30); the job skips it because it is in the manifest.
+```bash
+J1=$(sbatch --parsable scripts/fusion_data/sbatch/blocks.sbatch)                                   # ~15 s per model
+J2=$(sbatch --parsable --dependency=afterok:$J1 scripts/fusion_data/sbatch/baselines_blocks7.sbatch)
+```
+After J1 (login, seconds): check `data/fusion_blocks7/build_errors.json` and the TOTAL line in `logs/fd_blocks7_<J1>.out`, then
+```bash
+python scripts/fusion_data/build_blocks.py split            # units split restricted to the blocks models (same val models)
+```
+After J2 (login, seconds):
+```bash
+python scripts/fusion_data/build_blocks.py bench-json --times results/fusion_blocks7_results/baselines/mlir/all_blocks.json
+# -> results/fusion_blocks7_results/baselines/mlir/base_train.json and base_val.json
+```
+Training and full-model evaluation:
+```bash
+bash scripts/fusion_data/submit.sh --cpus-per-task=64 --mem=16G scripts/train/train.sh config/fusion/A_blocks7.json
+bash scripts/fusion_data/submit.sh --cpus-per-task=64 scripts/eval/eval_fullmodel.sh --checkpoints-dir /scratch/mh8826/fusion_runs/fusion_A_blocks7_agent/models --checkpoint N --jobs 4 config/fusion/A_blocks7_eval_fullmodel.json
+```
