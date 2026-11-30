@@ -724,6 +724,52 @@ in `B_eval_fullmodel.json` (2 lines in total).
 Run (login node): py_compile of all v6 and `scripts/fusion_data` files ok; pytest `fusion/tests` 156 passed;
 `build_blocks.py build --only resnet18`; smoke check (2 runs). Not run: any sbatch job, training, evaluation.
 
+### 2026-12-01 — row blocks7 D (all producers, no prefuse) + training time in the plots
+Why: rows B and C both have prefuse on, so B vs C cannot say whether a difference comes from the pre-fusion or
+from fusing all producers. D = C without prefuse. The four rows now form a 2 x 2 design:
+
+| row | prefuse | multi_producer_tf |
+|---|---|---|
+| A | off | off |
+| B | on | off |
+| C | on | on |
+| D | off | on |
+
+Added / changed:
+- `config/fusion/blocks7_D.json`, `blocks7_D_eval_fullmodel.json`: copies of the C configs with `prefuse: false`.
+  Tags `blocks7_D`, results in `/scratch/mh8826/fusion_runs/blocks7_D`. Same data, seed 42, 1,200 iterations.
+- `fusion/tests/test_blocks7_configs.py` (10 tests):
+  - the 2 x 2 flags of every row and its eval twin (`producer_select`, `tile_guard` off; uniform sampling);
+  - the four configs differ only in these flags, tags and `results_dir`;
+  - data, baselines, seed and iterations as above; distinct results dirs;
+  - each loads through the v6 `Config`.
+  This file appeared in the working tree during the session and was not written in this conversation. It was read
+  in full and kept as is.
+- `scripts/fusion_data/train_blocks7.sh`: takes the rows to submit as arguments (`... train_blocks7.sh D`; no
+  argument = A B C, as before). It refuses a row whose results dir already exists.
+- `scripts/fusion_data/status_blocks7.sh`: rows A–D, plus a "training time" section (Slurm start, elapsed, end of
+  each row's job).
+- `scripts/fusion_data/plot_blocks7_all.py` (new): rows A–D from the real logs only.
+  - Panels: geomean speedup per iteration; % of episodes faster than baseline; iterations done vs hours since the
+    job started (checkpoint times).
+  - Writes `blocks7_timing.md`: start (Slurm job start; fallback: the run's `tags` file), end (time of
+    `model_1200.pt`), training time, recent minutes per 50 iterations, estimated end.
+  - End labels are spaced apart so they never overlap.
+  - `plot_blocks7.py` (A–C, no timing) is kept and marked as superseded.
+- `plot_training.py --set blocks7`: rows A–D.
+- `BLOCKS7_DATA.md` (new, 2026-11-30/12-01): how the blocks7 data is made, step by step, with the reason for each
+  choice and the code location; it now names rows A–D.
+- `scripts/fusion_data/COMMANDS.md` §10.
+
+State when D was prepared (2026-12-01 ~03:00):
+- A at 1,007 iterations, B at 1,000, C at 901, all running.
+- Estimated ends: A ~07:15, B ~07:50, C ~10:15 (from `blocks7_timing.md`).
+- So D starts about a day after A–C: compare rows at the same iteration, not at the same date.
+
+Run (login node): py_compile (all v6 + `scripts/fusion_data`), `bash -n` on the scripts, pytest `fusion/tests`
+166 passed; `plot_blocks7_all.py` on the live logs; `train_blocks7.sh A` refused as expected (no job submitted).
+Not run: the D training job (command in COMMANDS.md §10).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

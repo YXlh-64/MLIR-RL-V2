@@ -1,7 +1,7 @@
 """Training curves of the A-D+ rows from their logs (no job needed; light, runs anywhere).
 
     python scripts/fusion_data/plot_training.py [OUT_DIR]     (default /scratch/mh8826/fusion_runs/plots)
-    python scripts/fusion_data/plot_training.py --set blocks7 [OUT_DIR]   (rows A, B, C of blocks7;
+    python scripts/fusion_data/plot_training.py --set blocks7 [OUT_DIR]   (rows A, B, C, D of blocks7;
                                                               default /scratch/mh8826/fusion_runs/plots_blocks7)
 
 Reads <run>/logs/train/final_speedup (one value per episode, bench_count=64 episodes per iteration).
@@ -19,7 +19,7 @@ import matplotlib.pyplot as plt
 RUNS = "/scratch/mh8826/fusion_runs"
 ROWS = ["A", "A_prime", "C", "D", "D_plus"]
 RUN_DIR = {"units": lambda row: f"{RUNS}/fusion_{row}_agent", "blocks7": lambda row: f"{RUNS}/blocks7_{row}"}
-SET_ROWS = {"units": ROWS, "blocks7": ["A", "B", "C"]}
+SET_ROWS = {"units": ROWS, "blocks7": ["A", "B", "C", "D"]}
 COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac"]   # categorical slots 1-5, fixed order
 TEXT, TEXT2 = "#191919", "#666666"
 PER_ITER, SMOOTH = 64, 20

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Progress of the blocks7 rows A, B, C (read-only). Run from the repo root:  bash scripts/fusion_data/status_blocks7.sh
+# Progress of the blocks7 rows A, B, C, D (read-only). Run from the repo root:  bash scripts/fusion_data/status_blocks7.sh
 cd "$(dirname "$0")/../.."
 RUNS=/scratch/mh8826/fusion_runs
 JOBS=$RUNS/blocks7_jobs.txt
@@ -28,14 +28,19 @@ for f in $D/split.json $B/base_train.json $B/base_val.json; do
     [[ -f $f ]] && echo "ready              : $f"
 done
 
-echo; echo "== training (checkpoints every 50 iterations; nb_iterations 1200)"
-for row in A B C; do
+echo; echo "== training (checkpoints every 50 iterations; 1,199 iterations, then model_1200.pt = finished)"
+for row in A B C D; do
     dir=$RUNS/blocks7_$row
     n=$(ls "$dir"/models/model_*.pt 2>/dev/null | wc -l)
     last=$(ls "$dir"/models/model_*.pt 2>/dev/null | sed 's/.*model_//;s/\.pt//' | sort -n | tail -1)
     it=$(( $(cat "$dir/logs/train/final_speedup" 2>/dev/null | wc -l) / 64 ))
     printf "%-3s iterations=%-5s checkpoints=%-3s latest=%-6s %s\n" "$row" "$it" "$n" "${last:--}" "$([[ -d $dir ]] && echo "$dir" || echo 'not started')"
 done
+echo; echo "== training time (Slurm: start, elapsed / end of each training job)"
+for row in A B C D; do
+    id=$(awk -v n="train_blocks7_$row" '$3 == n {id=$4} END {print id}' "$JOBS" 2>/dev/null)
+    [[ -n $id ]] && sacct -j "$id" -X -n --format=JobName%18,State%11,Start,End,Elapsed || echo "train-blocks7_$row: not submitted"
+done
 echo; echo "== tiled fusion outcomes (all iterations)"
-python3 scripts/fusion_data/tf_stats.py $RUNS/blocks7_A $RUNS/blocks7_B $RUNS/blocks7_C
-echo; echo "curves: python3 scripts/fusion_data/plot_training.py --set blocks7   -> $RUNS/plots_blocks7/training_curves.png"
+python3 scripts/fusion_data/tf_stats.py $RUNS/blocks7_A $RUNS/blocks7_B $RUNS/blocks7_C $RUNS/blocks7_D
+echo; echo "curves + training time: python3 scripts/fusion_data/plot_blocks7_all.py   -> $RUNS/plots_blocks7/blocks7_all_curves.png"

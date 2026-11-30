@@ -190,3 +190,38 @@ done
 ```
 Smoke check of multi-producer TF (login, no job; ~10 min for 100 blocks):
 `CONFIG_FILE_PATH=config/fusion/blocks7_C.json python scripts/fusion_data/smoke_multi_tf.py --limit 100 --check 20 --out <json>`
+
+## 10. Row blocks7 D: all producers WITHOUT prefuse (added 2026-12-01)
+Question: are the differences of row C caused by the pre-fusion or by fusing all producers?
+D is row C without prefuse, so the four rows form a 2 x 2 design (only these flags differ;
+checked by `fusion/tests/test_blocks7_configs.py`):
+
+| row | config | prefuse | multi_producer_tf (all producers) |
+|---|---|---|---|
+| A | `config/fusion/blocks7_A.json` | off | off |
+| B | `config/fusion/blocks7_B.json` | on | off |
+| C | `config/fusion/blocks7_C.json` | on | on |
+| D | `config/fusion/blocks7_D.json` | off | on |
+
+B vs A = effect of prefuse alone; D vs A = effect of all producers alone; C vs B and C vs D = the two together.
+Same data, seed 42, 1,200 iterations and resources as A, B, C (compute + bergamo, 64 cores = 8 x 8 OpenMP, 32G, 3 days).
+Results: `/scratch/mh8826/fusion_runs/blocks7_D`.
+
+Submit (login node, repo root; the data chain is already done, so D starts as soon as Slurm schedules it):
+```bash
+cd /scratch/mh8826/MLIR-RL
+bash scripts/fusion_data/train_blocks7.sh D      # prints the job id; refuses if blocks7_D already exists
+```
+Progress, curves and training time of all four rows:
+```bash
+squeue -u $USER
+bash scripts/fusion_data/status_blocks7.sh                    # iterations, Slurm start/elapsed/end, TF outcomes (A-D)
+source scripts/analysis/gap1/env.sh                           # matplotlib
+python3 scripts/fusion_data/plot_blocks7_all.py               # -> /scratch/mh8826/fusion_runs/plots_blocks7/
+#   blocks7_all_curves.png  (speedup, % faster, iterations vs hours)
+#   blocks7_timing.md       (start, end, training time, min per 50 it., estimated end, per row)
+#   blocks7_all_per_iteration.csv
+```
+Training time per row = Slurm job start -> time of `model_1200.pt` (the final checkpoint); while running, "so far".
+Note: D starts about a day after A, B, C. Compare rows at the same iteration, not at the same date.
+Full-model evaluation afterwards: as in §9 with `config/fusion/blocks7_D_eval_fullmodel.json`.
