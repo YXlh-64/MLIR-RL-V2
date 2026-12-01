@@ -225,3 +225,33 @@ python3 scripts/fusion_data/plot_blocks7_all.py               # -> /scratch/mh88
 Training time per row = Slurm job start -> time of `model_1200.pt` (the final checkpoint); while running, "so far".
 Note: D starts about a day after A, B, C. Compare rows at the same iteration, not at the same date.
 Full-model evaluation afterwards: as in §9 with `config/fusion/blocks7_D_eval_fullmodel.json`.
+
+## 11. Full-model evaluation of blocks7 A, B, C: raw and pre-fused versions (added 2026-12-02)
+Each agent is evaluated twice on the same 12 full models (`eval_fullmodel_no_llama.json`), from `model_1200.pt`:
+
+| version | configs | what the agent schedules |
+|---|---|---|
+| raw | `config/fusion/blocks7_<row>_eval_raw.json` (prefuse off) | the full model as exported |
+| prefused | `config/fusion/blocks7_<row>_eval_prefused.json` (prefuse on) | the full model after the green pre-fusion (done in MLIR, `fusion/prefuse.py`, at load time) |
+
+C keeps `multi_producer_tf` on in both versions (it is how C's TF action works).
+Speedup is always against the **raw** baseline (no fusion): pre-fusion gains are part of the prefused speedup.
+Every evaluated program is also compared with the raw model on random inputs (output check,
+`fusion/output_check.py`, run after timing; it never changes a time). Models whose weights are not in the file
+(resnet50, efficientnet_b0, vgg16, convnext_tiny) are checked with zero weights: marked "(w)", weak check.
+
+Submit (login node, repo root): 6 jobs (3 agents x 2 versions) + one summary job after them:
+```bash
+cd /scratch/mh8826/MLIR-RL
+bash scripts/fusion_data/eval_blocks7.sh            # rows A B C; prints the job ids
+# later, when D has finished:  bash scripts/fusion_data/eval_blocks7.sh D
+```
+Per job: compute + bergamo, 64 cores (8 models at once x 8 OpenMP threads), 256G, 2 days
+(change with EVAL_CPUS / EVAL_MEM / EVAL_TIME, e.g. `EVAL_CPUS=32 EVAL_MEM=128G bash ...` to fit a busy queue).
+Progress: `squeue -u $USER` (jobs `eval-b7-<row>_<version>`), logs `logs/fd_eval_full_<jobid>.out`.
+Results: `/scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>/`
+- `comparison.md` / `.csv` / `.png`: speedup per model and agent version, geomeans, and the output-check table
+  (right / WRONG / not checked, geomean of the right ones);
+- `<row>_<version>.json`: exec times; `<row>_<version>_output_check/<model>.json`: check per model;
+  `<row>_<version>_logs/`: one eval log per model.
+To redo the summary by hand: `python3 scripts/fusion_data/plot_eval_compare.py /scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>`.

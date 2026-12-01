@@ -7,6 +7,9 @@ Reads <OUT_DIR>/agents.tsv (label, config, checkpoint dir, step, result json) an
 silently. Writes comparison.csv, comparison.md and comparison.png in OUT_DIR.
 Summary statistics are geometric means (and medians), over (a) the models that agent ran and
 (b) the models every agent ran, so agents are compared on the same set.
+Output check (when the eval ran with OUTPUT_CHECK=1: <result json without .json>_output_check/<model>.json,
+fusion/output_check.py): each speedup is marked ok / ok (weak: weights not exported) / WRONG / unchecked, and
+a third summary counts and averages only the speedups whose program computed the right outputs.
 """
 import csv
 import json
@@ -29,13 +32,33 @@ def gmean(xs):
     return math.exp(sum(map(math.log, xs)) / len(xs)) if xs else float("nan")
 
 
+def output_checks(res):
+    """{model: 'ok' | 'weak' | 'WRONG' | 'error'} from <res>_output_check/, or {} when not checked."""
+    folder = res[:-len(".json")] + "_output_check"
+    found = {}
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            if name.endswith(".json"):
+                r = json.load(open(os.path.join(folder, name)))
+                if r.get("allclose") is None:
+                    found[r["bench"]] = "error"
+                else:
+                    found[r["bench"]] = ("weak" if r.get("elided_weights") else "ok") if r["allclose"] else "WRONG"
+    return found
+
+
+MARK = {"ok": "", "weak": " (w)", "WRONG": " WRONG", "error": " (check err)"}
+
+
 def main(out):
-    agents = []
+    agents, checks = [], {}
     for line in open(os.path.join(out, "agents.tsv")):
         label, cfg, _, step, res = line.rstrip("\n").split("\t")
         base = json.load(open(json.load(open(cfg))["eval_json_file"]))
         times = json.load(open(res)) if os.path.exists(res) else {}
         agents.append((f"{label}\n@{step}", base, times))
+        checks[f"{label}\n@{step}"] = output_checks(res)
+    checked = any(checks.values())
     models = sorted(agents[0][1])
     sp = {a: {m: (b[m] / t[m] if t.get(m) and t[m] > 0 else None) for m in models} for a, b, t in agents}
     names = [a for a, _, _ in agents]
@@ -44,15 +67,21 @@ def main(out):
     rows = []
     for a in names:
         ok = [sp[a][m] for m in models if sp[a][m]]
+        right = [sp[a][m] for m in models if sp[a][m] and checks[a].get(m) in ("ok", "weak")]
         rows.append(dict(agent=a.replace("\n", " "), ran=len(ok), failed=len(models) - len(ok),
                          gmean=gmean(ok), median=statistics.median(ok) if ok else float("nan"),
-                         gmean_common=gmean([sp[a][m] for m in common])))
+                         gmean_common=gmean([sp[a][m] for m in common]),
+                         wrong=sum(checks[a].get(m) == "WRONG" for m in models if sp[a][m]),
+                         unchecked=sum(checks[a].get(m) not in ("ok", "weak", "WRONG") for m in models if sp[a][m]),
+                         right=len(right), gmean_right=gmean(right)))
 
     with open(os.path.join(out, "comparison.csv"), "w", newline="") as f:
         w = csv.writer(f)
-        w.writerow(["model"] + [n.replace("\n", " ") for n in names])
+        w.writerow(["model"] + [n.replace("\n", " ") for n in names]
+                   + ([f"check {n.replace(chr(10), ' ')}" for n in names] if checked else []))
         for m in models:
-            w.writerow([m] + [f"{sp[a][m]:.4f}" if sp[a][m] else "FAILED" for a in names])
+            w.writerow([m] + [f"{sp[a][m]:.4f}" if sp[a][m] else "FAILED" for a in names]
+                       + ([checks[a].get(m, "unchecked") for a in names] if checked else []))
     with open(os.path.join(out, "comparison.md"), "w") as f:
         f.write(f"# Full-model eval: speedup over baseline (higher is better)\n\n"
                 f"Models every agent ran: {len(common)} / {len(models)}\n\n"
@@ -60,11 +89,19 @@ def main(out):
         for r in rows:
             f.write(f"| {r['agent']} | {r['ran']} | {r['failed']} | {r['gmean']:.2f}x | {r['median']:.2f}x | "
                     f"{r['gmean_common']:.2f}x |\n")
+        if checked:
+            f.write("\n## Output check (final program vs raw model, random inputs)\n\n"
+                    "(w) = weights not exported in the model file, checked with zero weights (weak check).\n\n"
+                    "| agent | right outputs | WRONG outputs | not checked / check error | geomean of the right ones |\n"
+                    "|---|---|---|---|---|\n")
+            for r in rows:
+                f.write(f"| {r['agent']} | {r['right']} | {r['wrong']} | {r['unchecked']} | {r['gmean_right']:.2f}x |\n")
         f.write("\n| model | " + " | ".join(n.replace("\n", " ") for n in names) + " |\n|---|"
                 + "---|" * len(names) + "\n")
         for m in models:
             f.write(f"| {m.replace('_linalg', '')} | " + " | ".join(
-                f"{sp[a][m]:.2f}x" if sp[a][m] else "FAILED" for a in names) + " |\n")
+                (f"{sp[a][m]:.2f}x" + (MARK.get(checks[a].get(m), " (unchecked)") if checked else ""))
+                if sp[a][m] else "FAILED" for a in names) + " |\n")
 
     # Figure: left = per-model heatmap (log2 speedup, diverging around 1x), right = geomean on the common set
     plt.rcParams.update({"font.size": 9, "text.color": TEXT, "axes.labelcolor": TEXT2,
@@ -79,7 +116,8 @@ def main(out):
         for j, a in enumerate(names):
             s = sp[a][m]
             dark = s and abs(math.log2(s)) > 0.6 * lim
-            ax.text(j, i, f"{s:.2f}x" if s else "fail", ha="center", va="center", fontsize=8,
+            label = (f"{s:.2f}x" + ("\nWRONG" if checks[a].get(m) == "WRONG" else "")) if s else "fail"
+            ax.text(j, i, label, ha="center", va="center", fontsize=8,
                     color=(SURFACE if dark else (TEXT if s else TEXT2)))
     ax.set_xticks(range(len(names)), names)
     ax.set_yticks(range(len(models)), [m.replace("_linalg", "") for m in models])

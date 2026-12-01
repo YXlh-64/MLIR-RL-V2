@@ -13,18 +13,26 @@
 # eval_fullmodel.sh itself is not usable here: it sources "$CONDA_ENV" as an activate script and writes
 # its logs to another user's folder.
 #
-#   sbatch scripts/fusion_data/sbatch/eval_fullmodel.sbatch CONFIG CHECKPOINTS_DIR STEP OUT_JSON [PARALLEL]
+#   sbatch scripts/fusion_data/sbatch/eval_fullmodel.sbatch CONFIG CHECKPOINTS_DIR STEP OUT_JSON [PARALLEL] [OUTPUT_CHECK]
 # Writes OUT_JSON = {model: exec_time_ns or null}. PARALLEL models run at once (default 8 = 64 cores / 8 OMP).
+# OUTPUT_CHECK=1 (default 0): after each model is timed, its final program is compared with the raw model on
+# random inputs (fusion/output_check.py) -> ${OUT_JSON%.json}_output_check/<model>.json. Never changes a time.
 set -eo pipefail   # no -u: conda activate reads unset variables
 source scripts/fusion_data/sbatch/_env.sh
 CONFIG=${1:?config}; CKPT_DIR=${2:?checkpoints dir}; STEP=${3:?checkpoint step}; OUT=${4:?output json}
 PARALLEL=${5:-8}
+OUTPUT_CHECK=${6:-0}
+unset FUSION_OUTPUT_CHECK_DIR   # only this job decides (never inherited from the submitting shell)
+if [[ $OUTPUT_CHECK == 1 ]]; then
+    export FUSION_OUTPUT_CHECK_DIR="${OUT%.json}_output_check"
+    mkdir -p "$FUSION_OUTPUT_CHECK_DIR"
+fi
 export AUTOSCHEDULER_IMPL=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['implementation'])" "$CONFIG")
 export EVAL_DIR="$CKPT_DIR" EVAL_START="$STEP" EVAL_END="$STEP" EVAL_STRIDE=1 EVAL_FORCE=1
 export MIN_EXEC_TIMEOUT=300 MAX_EXEC_TIMEOUT=18000 COMPILE_MIN_TIMEOUT=14400 PYTHONFAULTHANDLER=1
 EVAL_JSON=$(python -c "import json,sys; print(json.load(open(sys.argv[1]))['eval_json_file'])" "$CONFIG")
 TMP=$(mktemp -d "/scratch/mh8826/fusion_runs/.eval_tmp_${SLURM_JOB_ID}_XXXX")
-echo "config=$CONFIG checkpoint=$CKPT_DIR/model_$STEP.pt out=$OUT parallel=$PARALLEL tmp=$TMP"
+echo "config=$CONFIG checkpoint=$CKPT_DIR/model_$STEP.pt out=$OUT parallel=$PARALLEL tmp=$TMP output_check=${FUSION_OUTPUT_CHECK_DIR:-off}"
 [[ -f $CKPT_DIR/model_$STEP.pt ]] || { echo "missing $CKPT_DIR/model_$STEP.pt"; exit 1; }
 
 run_model() {   # one model: private config + results_dir, one eval.py process

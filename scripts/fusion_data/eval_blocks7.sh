@@ -1,0 +1,55 @@
+#!/bin/bash
+# Full-model evaluation of the blocks7 agents, each in TWO versions (submitted at once, one job per agent x version):
+#   raw       the full models as they are               (config/fusion/blocks7_<row>_eval_raw.json, prefuse off)
+#   prefused  the full models after the green pre-fusion (config/fusion/blocks7_<row>_eval_prefused.json, prefuse on)
+# Speedup is ALWAYS against the raw baseline (no fusion): eval_fullmodel_no_llama.json, the same 12 models as before.
+# Every evaluated program is also checked against the raw model's outputs (OUTPUT_CHECK=1, fusion/output_check.py).
+# Checkpoint: the final one, models/model_1200.pt (override with STEP=<N>).
+#
+# Run from the repo root on a login node:
+#   bash scripts/fusion_data/eval_blocks7.sh            # rows A B C
+#   bash scripts/fusion_data/eval_blocks7.sh D          # later, when D has finished
+# Size per job (env): EVAL_CPUS (default 64), EVAL_MEM (default 256G), EVAL_TIME (default 2-00:00:00).
+# Each model runs with 8 OpenMP threads (as the baselines were timed); EVAL_CPUS/8 models run at once.
+# Output: /scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>/
+#   <row>_<version>.json (exec times), <row>_<version>_output_check/<model>.json, <row>_<version>_logs/,
+#   comparison.md / .csv / .png (written by a summary job after all evals finish)
+set -eo pipefail
+cd "$(dirname "$0")/../.."
+RUNS=/scratch/mh8826/fusion_runs
+STEP=${STEP:-1200}
+if [[ $# -eq 0 ]]; then ROWS=(A B C); else ROWS=("$@"); fi
+for row in "${ROWS[@]}"; do
+    [[ -f $RUNS/blocks7_$row/models/model_$STEP.pt ]] || { echo "missing $RUNS/blocks7_$row/models/model_$STEP.pt"; exit 1; }
+    for v in raw prefused; do
+        [[ -f config/fusion/blocks7_${row}_eval_$v.json ]] || { echo "missing config/fusion/blocks7_${row}_eval_$v.json"; exit 1; }
+    done
+done
+OUT=$RUNS/eval_blocks7/$(date +%Y%m%d_%H%M)
+mkdir -p "$OUT" logs
+EVAL_CPUS=${EVAL_CPUS:-64}; EVAL_MEM=${EVAL_MEM:-256G}; EVAL_TIME=${EVAL_TIME:-2-00:00:00}
+(( EVAL_CPUS % 8 == 0 )) || { echo "EVAL_CPUS must be a multiple of 8"; exit 1; }
+PARALLEL=$(( EVAL_CPUS / 8 ))
+export FUSION_OMP_THREADS=8 FUSION_EXEC_WORKERS=$PARALLEL
+
+: > "$OUT/agents.tsv"   # label  config  checkpoint_dir  step  result_json  (read by plot_eval_compare.py)
+ids=()
+for row in "${ROWS[@]}"; do
+    for v in raw prefused; do
+        label=${row}_$v
+        cfg=config/fusion/blocks7_${row}_eval_$v.json
+        echo -e "$label\t$cfg\t$RUNS/blocks7_$row/models\t$STEP\t$OUT/$label.json" >> "$OUT/agents.tsv"
+        id=$(bash scripts/fusion_data/submit.sh --parsable --cpus-per-task="$EVAL_CPUS" --mem="$EVAL_MEM" \
+             --time="$EVAL_TIME" --job-name="eval-b7-$label" \
+             scripts/fusion_data/sbatch/eval_fullmodel.sbatch "$cfg" "$RUNS/blocks7_$row/models" "$STEP" \
+             "$OUT/$label.json" "$PARALLEL" 1)
+        echo "eval $label (model_$STEP) -> $id"; ids+=("$id")
+        echo "$(date '+%F %T') eval_$label $id" >> "$RUNS/blocks7_jobs.txt"
+    done
+done
+dep=$(IFS=:; echo "${ids[*]}")
+id=$(sbatch --parsable --dependency="afterany:$dep" --job-name=eval-b7-summary scripts/fusion_data/sbatch/step.sbatch \
+     python scripts/fusion_data/plot_eval_compare.py "$OUT")
+echo "summary (after all evals) -> $id"
+echo "$(date '+%F %T') eval_blocks7_summary $id" >> "$RUNS/blocks7_jobs.txt"
+echo "Results will be in $OUT  (comparison.md, comparison.csv, comparison.png)"

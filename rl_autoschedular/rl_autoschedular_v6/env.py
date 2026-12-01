@@ -15,6 +15,7 @@ from rl_autoschedular_v6.utils.log import print_error
 from rl_autoschedular_v6.utils.config import Config
 from rl_autoschedular_v6.fusion.config import load_fusion_config
 from mlir._mlir_libs._mlir.ir import Context, Module  # type: ignore
+import os
 import random
 import math
 import traceback
@@ -146,6 +147,12 @@ class Env:
             new_exec_time = None
             exec_succeeded = False
             cache_miss = True
+
+        # Fusion layer (evaluation only, FUSION_OUTPUT_CHECK_DIR set): compare the final program's outputs with
+        # the raw model in a subprocess, after timing; never changes a time or a reward (fusion/output_check.py).
+        if exec_succeeded and os.environ.get('FUSION_OUTPUT_CHECK_DIR'):
+            from rl_autoschedular_v6.fusion.output_check import check_after_eval
+            check_after_eval(self.benchmark_data.bench_name, transformed_module, new_exec_time)
 
         # The reward will take into consideration whether execution succeeded or not
         rewards[-1] = self.__action_reward(True, exec_succeeded, new_exec_time, self.benchmark_data.root_exec_time)

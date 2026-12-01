@@ -770,6 +770,58 @@ Run (login node): py_compile (all v6 + `scripts/fusion_data`), `bash -n` on the 
 166 passed; `plot_blocks7_all.py` on the live logs; `train_blocks7.sh A` refused as expected (no job submitted).
 Not run: the D training job (command in COMMANDS.md §10).
 
+### 2026-12-02 — full-model evaluation of blocks7 A, B, C: raw + pre-fused versions, with output check
+Goal: evaluate each trained agent (`model_1200.pt`) on the same 12 full models as before, twice:
+- on the raw models;
+- on the models after the green pre-fusion.
+Speedup is always against the RAW baseline (no fusion), as the user decided: `eval_fullmodel_no_llama.json`.
+
+Pre-fusion works on the MLIR directly (Linalg level; no PyTorch). The evaluation loads each model through
+`Benchmarks`, which runs `fusion/prefuse.py` when the config has `prefuse` on.
+- Checked before setting it up (login node, never in place): gin 30 → 25 ops, resnet50 510 → 176,
+  mobilenet_v3_small 299 → 195. Outputs are identical to the raw model (`--check`, max abs error 0.0). Each took
+  8–64 s.
+- Through the evaluation's loading path: bert 831 → 565 ops (43 s, 8.3 GB), vit_b_16 800 → 553 (34 s, 6.7 GB).
+
+Added / changed:
+- `config/fusion/blocks7_{A,B,C}_eval_{raw,prefused}.json`: copies of each row's `_eval_fullmodel` config with
+  `prefuse` off/on. C keeps `multi_producer_tf` on in both. Distinct `results_dir`; same baseline file.
+- `fusion/output_check.py` (new, user request): after an evaluated model is timed, its final program is compared
+  with the raw model file on random inputs (`check.check_equivalent`, rtol 1e-3, atol 1e-4).
+  - It runs in a separate process (an MLIR crash cannot kill the eval) and only when `FUSION_OUTPUT_CHECK_DIR` is
+    set, which only the eval job sets. Errors are recorded, never raised.
+  - With prefuse on, the reference is still the raw model, so pre-fusion + agent are checked end to end.
+  - Weak check: resnet50, efficientnet_b0, vgg16 and convnext_tiny have no weights in their files
+    (`dense_resource<__elided__>`, filled with zeros for timing too), so most activations are zero after the first
+    layer. These are recorded as `strength: weak` and marked "(w)".
+- `env.py`: one gated call to `output_check.check_after_eval` after the timed execution in `apply_and_run_sequence`
+  (off when the variable is unset; training unchanged).
+- `scripts/fusion_data/sbatch/eval_fullmodel.sbatch`: optional 6th argument `OUTPUT_CHECK` (default 0). With 1 it
+  sets `FUSION_OUTPUT_CHECK_DIR=<OUT>_output_check`; the variable is always unset first, so it is never
+  inherited from the submitting shell.
+- `scripts/fusion_data/eval_blocks7.sh` (new): one job per agent x version (`eval-b7-<row>_<version>`) plus a
+  summary job (afterany).
+  - Rows as arguments (default A B C; D later); `STEP` default 1200.
+  - Default size 64 cores (8 models x 8 OpenMP threads), 256G, 2 days, overridable with EVAL_CPUS / EVAL_MEM /
+    EVAL_TIME.
+  - Output in `/scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>/`; ids in `blocks7_jobs.txt`.
+- `scripts/fusion_data/plot_eval_compare.py`: reads `<result>_output_check/` when present.
+  - Each speedup is marked ok / (w) / WRONG / unchecked.
+  - A new table gives right / WRONG / unchecked counts and the geomean of the right ones; WRONG is also shown in
+    the heatmap.
+  - Unchanged when no check exists.
+- `fusion/tests/test_output_check.py` (4): off without the variable; same program → right (full strength, the
+  temporary file is removed); a wrong program (add → sub) → WRONG; a missing raw model → recorded error, no crash.
+- `COMMANDS.md` §11.
+
+Run (login node):
+- py_compile; pytest `fusion/tests` 170 passed.
+- End-to-end dry run of `eval_fullmodel.sbatch` outside Slurm on gin, for C pre-fused (pre-fusion applied,
+  30 → 25 ops) and A raw: both ran, both output checks right (max abs error 4e-4). The summary table was produced
+  from them.
+- The gin times of the dry run are from the login node and are not results.
+- Not run: any eval job (command in COMMANDS.md §11). D is still training (job 19621077).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)
