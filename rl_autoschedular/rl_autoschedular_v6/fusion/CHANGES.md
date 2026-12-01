@@ -822,6 +822,22 @@ Run (login node):
 - The gin times of the dry run are from the login node and are not results.
 - Not run: any eval job (command in COMMANDS.md §11). D is still training (job 19621077).
 
+### 2026-12-02 — plot_eval_blocks7.py (evaluation results, also while the jobs run)
+- `scripts/fusion_data/plot_eval_blocks7.py` (new; login node, no job):
+  - Reads `agents.tsv` of an `eval_blocks7/<timestamp>` folder (default: the latest).
+  - Takes each agent version's final file when its job has finished; otherwise it reads the models already done
+    from the running job's temp folder (`.eval_tmp_<jobid>_*`, job ids from `blocks7_jobs.txt`).
+  - Marks every other model as pending or failed. Only measured times are used; speedup is against the raw baseline.
+  - Writes `results_blocks7.png`: a heatmap of speedup per model and version (WRONG output marked), and the
+    geomean per agent, raw vs pre-fused. The bars use the common set once one exists; until then each version's
+    finished models, as the title says.
+  - Also writes `results_blocks7.md` (summary: done / failed / pending / WRONG, geomean all / common / right
+    outputs only) and `results_blocks7.csv`.
+- The eval jobs were submitted by the user on 2026-12-02 02:33 (`eval_blocks7/20261202_0233`, jobs
+  19628608–19628614).
+- First run of the plot at ~02:55: A raw and A pre-fused had finished gat and gin, and all four output checks were
+  right (full strength). The other jobs were pending.
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

@@ -255,3 +255,10 @@ Results: `/scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>/`
 - `<row>_<version>.json`: exec times; `<row>_<version>_output_check/<model>.json`: check per model;
   `<row>_<version>_logs/`: one eval log per model.
 To redo the summary by hand: `python3 scripts/fusion_data/plot_eval_compare.py /scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>`.
+Plot the evaluation at any time, also while the jobs run (login node, no job; reads finished models from the
+running jobs' temp folders, shows the rest as "pending"):
+```bash
+source scripts/analysis/gap1/env.sh
+python3 scripts/fusion_data/plot_eval_blocks7.py          # latest eval_blocks7/<timestamp>; or give the folder
+# -> <folder>/results_blocks7.png (per-model heatmap + geomean raw vs pre-fused), results_blocks7.md, .csv
+```
