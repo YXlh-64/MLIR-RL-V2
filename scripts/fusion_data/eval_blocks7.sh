@@ -10,6 +10,8 @@
 #   bash scripts/fusion_data/eval_blocks7.sh            # rows A B C
 #   bash scripts/fusion_data/eval_blocks7.sh D          # later, when D has finished
 #   EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/<timestamp> bash scripts/fusion_data/eval_blocks7.sh D
+#   EVAL_OUT=... bash scripts/fusion_data/eval_blocks7.sh v5   # the reference checkpoint v5_model_1200 (not trained
+#        here): /scratch/mh8826/fusion_runs/v5_model_1200/models, configs config/fusion/v5_1200_eval_{raw,prefused}.json
 #        add the rows to an EXISTING eval folder (its agents.tsv is extended, nothing there is overwritten),
 #        so one comparison / plot covers all agents
 # Size per job (env): EVAL_CPUS (default 64), EVAL_MEM (default 256G), EVAL_TIME (default 2-00:00:00).
@@ -22,10 +24,12 @@ cd "$(dirname "$0")/../.."
 RUNS=/scratch/mh8826/fusion_runs
 STEP=${STEP:-1200}
 if [[ $# -eq 0 ]]; then ROWS=(A B C); else ROWS=("$@"); fi
+ckpt_dir() { if [[ $1 == v5 ]]; then echo "$RUNS/v5_model_1200/models"; else echo "$RUNS/blocks7_$1/models"; fi; }
+config_of() { if [[ $1 == v5 ]]; then echo "config/fusion/v5_1200_eval_$2.json"; else echo "config/fusion/blocks7_${1}_eval_$2.json"; fi; }
 for row in "${ROWS[@]}"; do
-    [[ -f $RUNS/blocks7_$row/models/model_$STEP.pt ]] || { echo "missing $RUNS/blocks7_$row/models/model_$STEP.pt"; exit 1; }
+    [[ -f $(ckpt_dir "$row")/model_$STEP.pt ]] || { echo "missing $(ckpt_dir "$row")/model_$STEP.pt"; exit 1; }
     for v in raw prefused; do
-        [[ -f config/fusion/blocks7_${row}_eval_$v.json ]] || { echo "missing config/fusion/blocks7_${row}_eval_$v.json"; exit 1; }
+        [[ -f $(config_of "$row" "$v") ]] || { echo "missing $(config_of "$row" "$v")"; exit 1; }
     done
 done
 if [[ -n ${EVAL_OUT:-} ]]; then
@@ -48,11 +52,11 @@ ids=()
 for row in "${ROWS[@]}"; do
     for v in raw prefused; do
         label=${row}_$v
-        cfg=config/fusion/blocks7_${row}_eval_$v.json
-        echo -e "$label\t$cfg\t$RUNS/blocks7_$row/models\t$STEP\t$OUT/$label.json" >> "$OUT/agents.tsv"
+        cfg=$(config_of "$row" "$v")
+        echo -e "$label\t$cfg\t$(ckpt_dir "$row")\t$STEP\t$OUT/$label.json" >> "$OUT/agents.tsv"
         id=$(bash scripts/fusion_data/submit.sh --parsable --cpus-per-task="$EVAL_CPUS" --mem="$EVAL_MEM" \
              --time="$EVAL_TIME" --job-name="eval-b7-$label" \
-             scripts/fusion_data/sbatch/eval_fullmodel.sbatch "$cfg" "$RUNS/blocks7_$row/models" "$STEP" \
+             scripts/fusion_data/sbatch/eval_fullmodel.sbatch "$cfg" "$(ckpt_dir "$row")" "$STEP" \
              "$OUT/$label.json" "$PARALLEL" 1)
         echo "eval $label (model_$STEP) -> $id"; ids+=("$id")
         echo "$(date '+%F %T') eval_$label $id" >> "$RUNS/blocks7_jobs.txt"

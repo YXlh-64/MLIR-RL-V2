@@ -92,7 +92,9 @@ def read_checks(res):
     return found
 
 
-def main(out):
+def collect(out):
+    """Everything the plots need, from the eval folder `out` (shared with plot_eval_blocks7_bars.py).
+    Returns (agents, models, labels, sp, status, checks, started, common); agents = [(label, row, version, ...)]."""
     ids = job_ids()
     agents = []   # (label, row, version, baseline, times, finished, checks)
     for line in open(os.path.join(out, "agents.tsv")):
@@ -121,6 +123,11 @@ def main(out):
     # common set: models with a speedup in every version that has produced at least one result
     started = [l for l in labels if any(sp[l, m] for m in models)]
     common = [m for m in models if started and all(sp[l, m] for l in started)]
+    return agents, models, labels, sp, status, checks, started, common
+
+
+def main(out):
+    agents, models, labels, sp, status, checks, started, common = collect(out)
 
     def cell(label, m):
         if status[label, m] != "done":
@@ -196,7 +203,7 @@ def main(out):
     ax.set_title("Speedup over the raw baseline per model (blue = faster, red = slower, gray = failed / pending)",
                  loc="left", fontsize=10, pad=34)
 
-    rows = sorted({s["row"] for s in summary})
+    rows = list(dict.fromkeys(s["row"] for s in summary))   # order of agents.tsv
     use_common = len(common) > 0
     key = "gmean_common" if use_common else "gmean"
     width = 0.38

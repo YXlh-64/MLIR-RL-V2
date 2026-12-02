@@ -263,3 +263,12 @@ source scripts/analysis/gap1/env.sh
 python3 scripts/fusion_data/plot_eval_blocks7.py          # latest eval_blocks7/<timestamp>; or give the folder
 # -> <folder>/results_blocks7.png (per-model heatmap + geomean raw vs pre-fused), results_blocks7.md, .csv
 ```
+Reference checkpoint v5_model_1200 (the v5 agent not trained here), both versions, into the same folder:
+```bash
+EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233 bash scripts/fusion_data/eval_blocks7.sh v5
+```
+Per-model bars (one panel per model, raw and pre-fused bars per agent, + a geomean panel; login node, no job):
+```bash
+source scripts/analysis/gap1/env.sh
+python3 scripts/fusion_data/plot_eval_blocks7_bars.py     # -> <folder>/results_blocks7_per_model.png
+```

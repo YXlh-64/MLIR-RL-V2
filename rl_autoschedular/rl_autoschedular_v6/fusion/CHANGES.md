@@ -853,6 +853,25 @@ Run (login node):
 - Checked: both D configs load through the v6 `Config` (prefuse False/True, `multi_producer_tf` True);
   `bash -n`; pytest `fusion/tests` 170 passed. Not submitted (command in COMMANDS.md §11).
 
+### 2026-12-02 — reference checkpoint v5_model_1200 in the evaluation + per-model bar plot
+- `config/fusion/v5_1200_eval_{raw,prefused}.json`: copies of `v5_1200_eval_fullmodel.json` (v6 code, the v5
+  checkpoint) with `prefuse` off/on, the raw baseline and the output check. Apart from `results_dir` and tags, the
+  raw config is identical to `blocks7_A_eval_raw.json`, so v5 is evaluated exactly as agent A.
+- `scripts/fusion_data/eval_blocks7.sh`: row `v5`, with checkpoints from `/scratch/mh8826/fusion_runs/v5_model_1200/models`
+  (symlink to `/scratch/mh8826/checkpoints/v5_model_1200.pt`) and those configs.
+- `scripts/fusion_data/plot_eval_blocks7.py`: the data reading is now a shared `collect(out)`. Agents keep the
+  order of `agents.tsv` in the bar chart.
+- `scripts/fusion_data/plot_eval_blocks7_bars.py` (new): one panel per model and one for the geomean over the
+  common set.
+  - In each panel, a raw (blue) and a pre-fused (orange) bar per agent, on a log scale with 1x dashed.
+  - Missing bars are marked "fail" or "pending"; a WRONG output is hatched; "(weak check)" in the title of the
+    models without weights.
+  - Writes `results_blocks7_per_model.png`.
+- Checked: v5 pre-fused dry run of `eval_fullmodel.sbatch` on gin outside Slurm. The checkpoint loads under v6,
+  pre-fusion is applied and the output check is right (login-node time, not a result). Both plots run on the live
+  folder.
+- Not submitted: the v5 eval (command in COMMANDS.md §11).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)
