@@ -872,6 +872,26 @@ Run (login node):
   folder.
 - Not submitted: the v5 eval (command in COMMANDS.md §11).
 
+### 2026-12-02 — cost-model data tracking doc, scripts index, export of the data
+- `fusion/COST_MODEL_DATA.md` (new): tracking document for building a cost model.
+  - Inventory: about 304,000 measured (block, full schedule) → time pairs in the 4 blocks7 runs' `exec_data.json`
+    (format, how times are measured: median of 2 runs, 8 threads); per-iteration TF statistics; the full-model
+    eval logs with every per-op schedule.
+  - Missing: per-op times were never measured, features are not stored with the times, iteration and variance
+    are unknown, schedules with wrong outputs are still timed.
+  - Plan: dataset from the existing data first, then per-op profiling, then a model. Also why some full-model
+    evals fail.
+- `scripts/fusion_data/README.md` (new): index of every script and job file by experiment.
+- `scripts/fusion_data/pack_results.sh` (new): one zip with everything not in git.
+  - Data, baselines, every run's `logs/` + tags + last checkpoint, evaluations, plots, smoke check, job lists,
+    `checkpoints/v5_model_1200.pt`, and copies of the docs; plus `MANIFEST.txt` and `filelist.txt`.
+  - Options: `--list-only`, `ALL_CHECKPOINTS=1`, `FULL_MODELS=1`. Temp folders of running jobs, symlinks and
+    `__pycache__` are never included.
+  - Checked with `--list-only` (not zipped): 6,151 files, 1.8 GB uncompressed, 11 checkpoints.
+- `COMMANDS.md` §12 (push + export).
+- Branch check before pushing: working tree clean; the largest file added since `origin/fusion-v6` is CHANGES.md
+  (91 KB). Not pushed by Claude (no GitHub credentials in this shell).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

@@ -272,3 +272,18 @@ Per-model bars (one panel per model, raw and pre-fused bars per agent, + a geome
 source scripts/analysis/gap1/env.sh
 python3 scripts/fusion_data/plot_eval_blocks7_bars.py     # -> <folder>/results_blocks7_per_model.png
 ```
+
+## 12. Push the code, export the data (added 2026-12-02)
+Code and docs are in git (branch `fusion-v6`, nothing big tracked). Push (from a shell with GitHub access):
+```bash
+cd /scratch/mh8826/MLIR-RL && git push origin fusion-v6
+```
+Everything big stays outside git; bundle it into one zip (login node, a few minutes; ~1.8 GB before compression):
+```bash
+bash scripts/fusion_data/pack_results.sh                  # -> /scratch/mh8826/fusion_export_<timestamp>/fusion_export_<timestamp>.zip
+bash scripts/fusion_data/pack_results.sh --list-only      # just the file list + MANIFEST.txt, no zip
+ALL_CHECKPOINTS=1 bash scripts/fusion_data/pack_results.sh   # + every checkpoint (+~25 GB)
+FULL_MODELS=1 bash scripts/fusion_data/pack_results.sh       # + the 12 exported full models (+24 GB)
+```
+Then on your own machine: `scp mh8826@<cluster login host>:/scratch/mh8826/fusion_export_<timestamp>/fusion_export_<timestamp>.zip .`
+Run it after the eval jobs finish, or the eval results in the zip are partial (the script warns).
