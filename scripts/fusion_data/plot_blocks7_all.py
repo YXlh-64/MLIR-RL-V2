@@ -16,7 +16,8 @@ Sources, per row (nothing is estimated or filled in; a row without logs is skipp
              if sacct is not available, the time the run folder's `tags` file was written (train start).
 
 Output (OUT_DIR, default /scratch/mh8826/fusion_runs/plots_blocks7):
-  blocks7_all_curves.png     3 panels: geomean speedup / % episodes faster than baseline / iterations vs hours
+  blocks7_all_curves.png     4 panels: geomean speedup / % episodes faster than baseline / iterations vs hours /
+                             total training time per row (finished rows; a running row is shown as "so far")
   blocks7_all_per_iteration.csv   the plotted per-iteration numbers
   blocks7_timing.md               training time per row (also printed)
 
@@ -134,6 +135,7 @@ def timing(row, run, n_iters):
         "end": ckpts[-1][1].strftime("%Y-%m-%d %H:%M") if finished else "-",
         "iterations": n_iters,
         "training time (h)": f"{elapsed_h:.1f}" + ("" if finished else " so far"),
+        "_hours": elapsed_h, "_finished": finished,
         "min / 50 it. (recent)": f"{pace:.0f}" if not math.isnan(pace) else "-",
         "estimated end": eta.strftime("%Y-%m-%d %H:%M") if eta else "-",
     }, points
@@ -156,7 +158,7 @@ def main(out_dir):
     os.makedirs(out_dir, exist_ok=True)
     plt.rcParams.update({"font.size": 9, "text.color": TEXT, "axes.labelcolor": TEXT2,
                          "xtick.color": TEXT2, "ytick.color": TEXT2, "axes.edgecolor": "#cccccc"})
-    fig, (ax, bx, cx) = plt.subplots(1, 3, figsize=(19, 5))
+    fig, ((ax, bx), (cx, dx)) = plt.subplots(2, 2, figsize=(15, 9.5))
     per_iter, table = [], []
     ends = {"ax": [], "bx": [], "cx": []}
     for row, (label, color) in ROWS.items():
@@ -201,7 +203,7 @@ def main(out_dir):
     cx.set_xlabel("hours since the training job started")
     cx.set_ylabel("iterations done")
     cx.set_ylim(0, FINAL_ITER * 1.08)
-    for a, key, where in ((ax, "ax", "upper left"), (bx, "bx", "upper left"), (cx, "cx", "lower right")):
+    for a, key, where in ((ax, "ax", "lower right"), (bx, "bx", "lower right"), (cx, "cx", "lower right")):
         a.grid(color=GRID, linewidth=0.8)
         a.set_axisbelow(True)
         for side in ("top", "right"):
@@ -209,8 +211,25 @@ def main(out_dir):
         a.legend(frameon=False, loc=where, fontsize=8)
         a.margins(x=0.08)
     fig.canvas.draw()   # final limits, so labels are placed where the lines end
-    for a, key in ((ax, "ax"), (bx, "bx"), (cx, "cx")):
+    for a, key in ((ax, "ax"), (bx, "bx")):   # progress panel: lines end together, the legend names them
         place_end_labels(a, ends[key])
+
+    # Panel 4: total training time per row (Slurm start -> model_1200.pt), one bar per row, row color
+    timed = [t for t in table if not math.isnan(t["_hours"])]
+    y = list(range(len(timed)))
+    dx.barh(y, [t["_hours"] for t in timed], height=0.6, color=[ROWS[t["row"]][1] for t in timed])
+    for yi, t in zip(y, timed):
+        dx.text(t["_hours"], yi, f"  {t['_hours']:.1f} h" + ("" if t["_finished"] else " so far")
+                + f"  ({t['iterations']} it.)", va="center", fontsize=8, color=TEXT)
+    dx.set_yticks(y, [ROWS[t["row"]][0] for t in timed])
+    dx.invert_yaxis()
+    dx.set_xlim(0, max([t["_hours"] for t in timed] + [1]) * 1.35)
+    dx.set_xlabel("hours (Slurm job start -> final checkpoint model_1200.pt)")
+    dx.set_title("Total training time per row (same resources: 64 cores, 8 x 8)", loc="left", fontsize=10)
+    dx.grid(axis="x", color=GRID, linewidth=0.8)
+    dx.set_axisbelow(True)
+    for side in ("top", "right"):
+        dx.spines[side].set_visible(False)
     fig.text(0.01, 0.01, f"Sources: {RUNS}/blocks7_<row>/logs/train/final_speedup, models/model_<N>.pt times, "
              "Slurm job start (sacct). Incomplete last iteration dropped.", color=TEXT2, fontsize=7)
     fig.tight_layout(rect=(0, 0.03, 1, 1))
@@ -222,7 +241,7 @@ def main(out_dir):
         writer.writeheader()
         writer.writerows(per_iter)
     if table:
-        cols = list(table[0])
+        cols = [c for c in table[0] if not c.startswith("_")]
         md = ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
         md += ["| " + " | ".join(str(r[c]) for c in cols) + " |" for r in table]
         text = (f"Training time of the blocks7 rows (written {dt.datetime.now():%Y-%m-%d %H:%M}; "
