@@ -61,6 +61,14 @@ def first(v):
     return v[0] if isinstance(v, list) and v else v
 
 
+def failed_in_log(job_id):
+    """Models the running job already reported as FAIL (logs/fd_eval_full_<jobid>.out: '[time] FAIL  <model> ...')."""
+    log = f"logs/fd_eval_full_{job_id}.out"
+    if not job_id or not os.path.exists(log):
+        return set()
+    return {line.split()[2] for line in open(log) if len(line.split()) > 2 and line.split()[1] == "FAIL"}
+
+
 def read_times(res, job_id):
     """({model: ns or None}, finished?) from the final file, else from the running job's temp folder."""
     if os.path.exists(res):
@@ -92,6 +100,9 @@ def main(out):
         row, version = label.split("_", 1)
         base = json.load(open(json.load(open(cfg))["eval_json_file"]))
         times, finished = read_times(res, ids.get(label))
+        crashed = set() if finished else failed_in_log(ids.get(label))
+        for m in crashed:
+            times.setdefault(m, None)   # crashed in a running job: failed, not pending
         agents.append((label, row, version, base, times, finished, read_checks(res)))
     models = sorted(agents[0][3])
     labels = [a[0] for a in agents]
@@ -107,7 +118,9 @@ def main(out):
                 sp[label, m] = None
                 status[label, m] = "failed" if (finished or m in times) else "pending"
     checks = {a[0]: a[6] for a in agents}
-    common = [m for m in models if all(sp[l, m] for l in labels)]
+    # common set: models with a speedup in every version that has produced at least one result
+    started = [l for l in labels if any(sp[l, m] for m in models)]
+    common = [m for m in models if started and all(sp[l, m] for l in started)]
 
     def cell(label, m):
         if status[label, m] != "done":
@@ -128,7 +141,9 @@ def main(out):
 
     # ---- table (md + csv + terminal)
     lines = [f"# Full-model evaluation, blocks7 agents (speedup over the raw baseline, higher is better)\n",
-             f"Folder: {out}  |  models finished in every version (common set): {len(common)} / {len(models)}\n",
+             f"Folder: {out}  |  common set = models with a result in every version that has results so far "
+             f"({len(started)} versions): {len(common)} / {len(models)}"
+             + (f" ({', '.join(m.replace('_linalg', '') for m in common)})" if common else "") + "\n",
              "| agent | version | done | failed | pending | WRONG outputs | geomean (done) | geomean (common set) "
              "| geomean (right outputs only) |", "|---|---|---|---|---|---|---|---|---|"]
     fmt = lambda v: "-" if math.isnan(v) else f"{v:.2f}x"
@@ -203,7 +218,7 @@ def main(out):
     bx.set_ylim(len(rows) - 0.4, -0.6)   # one band per agent, A on top
     bx.axvline(1, color=TEXT2, linewidth=1, linestyle=(0, (3, 3)))
     bx.set_xlabel("geometric-mean speedup (1x = raw baseline)")
-    bx.set_title(f"Geomean, raw vs pre-fused models\n({'the ' + str(len(common)) + ' models finished in every version' if use_common else 'models finished so far, per version'})",
+    bx.set_title(f"Geomean, raw vs pre-fused models\n({'the ' + str(len(common)) + ' models with a result in every version so far' if use_common else 'models finished so far, per version'})",
                  loc="left", fontsize=10)
     bx.legend(frameon=False, loc="lower right", fontsize=8)
     for side in ("top", "right"):
