@@ -892,6 +892,86 @@ Run (login node):
 - Branch check before pushing: working tree clean; the largest file added since `origin/fusion-v6` is CHANGES.md
   (91 KB). Not pushed by Claude (no GitHub credentials in this shell).
 
+## Progress and results as of 2026-12-03 — blocks7 rows A, B, C, D (facts only, no conclusions)
+
+### Data
+- 4,498 seven-op blocks from 30 training models (levit_128s skipped: no input shapes in `export_log.json`).
+- Baselines: 4,360 ok, 138 failed. Split: 4,199 train blocks (28 models), 161 val blocks (electra_small, resnet18).
+- How the data is made: `fusion/BLOCKS7_DATA.md`.
+
+### Training
+All rows: 1,199 iterations + `model_1200.pt`; compute + bergamo, 64 cores (8 × 8), 32G; seed 42; uniform sampling.
+
+| row | prefuse | all producers | job | start | end | training time |
+|---|---|---|---|---|---|---|
+| A | off | off | 19610624 | 2026-11-30 04:21 | 2026-12-01 07:25 | 27.1 h |
+| B | on | off | 19610625 | 2026-11-30 04:21 | 2026-12-01 07:39 | 27.3 h |
+| C | on | on | 19610626 | 2026-11-30 06:18 | 2026-12-01 10:08 | 27.8 h |
+| D | off | on | 19621077 | 2026-12-01 07:35 | 2026-12-02 12:01 | 28.4 h |
+
+Training-block speedup (geomean per iteration over 64 episodes; `logs/train/final_speedup`):
+
+| row | first 50 it. | last 50 it. | episodes faster than baseline, last 50 it. | best 50-it. window |
+|---|---|---|---|---|
+| A | 0.27x | 1.43x | 65% | 1.56x (it. 742–791) |
+| B | 0.32x | 0.58x | 52% | 1.76x (it. 462–511) |
+| C | 0.31x | 0.91x | 59% | 1.60x (it. 644–693) |
+| D | 0.22x | 1.61x | 72% | 1.62x (it. 779–828) |
+
+TF outcomes over all iterations (`logs/train/tf_actions`):
+- A: 6,754 TF actions, 2% failed.
+- B: 5,500, 3% failed.
+- C: 7,313, of which 15% `all_fused`, 2% failed.
+- D: 4,334, of which 15% `all_fused`, 2% failed.
+- 0 `fallback_primary` in C and D.
+
+Curves and timing: `/scratch/mh8826/fusion_runs/plots_blocks7/blocks7_all_curves.png`, `blocks7_timing.md`
+(`scripts/fusion_data/plot_blocks7_all.py`).
+
+### Full-model evaluation (`/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233/`)
+- Setup: 12 models, checkpoint `model_1200.pt`, two versions each (raw; pre-fused at load time). Speedup is
+  against the raw baseline (`eval_fullmodel_no_llama.json`). Every evaluated program is compared with the raw model
+  (output check).
+- Jobs: 64 cores, 256G, 2 days, 8 models at once.
+  - A, B, C: submitted 2026-12-02 02:33, jobs 19628608–19628613. A raw and C raw ended `OUT_OF_MEMORY`; the others
+    COMPLETED.
+  - D: 19631641 (raw), 19631642 (pre-fused).
+  - v5_model_1200 (reference checkpoint, not trained here): 19631704 (raw), 19631705 (pre-fused).
+  - D and v5 were PENDING (Priority) on 2026-12-03.
+- A–C results (`results_blocks7.md`):
+
+| agent | version | models with a time | failed | WRONG outputs | geomean (all with a time) | geomean, 7 common models |
+|---|---|---|---|---|---|---|
+| A | raw | 7 | 5 | 0 | 1.31x | 1.31x |
+| A | pre-fused | 8 | 4 | 0 | 1.78x | 1.34x |
+| B | raw | 11 | 1 | 0 | 2.15x | 1.59x |
+| B | pre-fused | 11 | 1 | 0 | 2.12x | 1.61x |
+| C | raw | 7 | 5 | 0 | 1.67x | 1.67x |
+| C | pre-fused | 8 | 4 | 0 | 2.29x | 2.01x |
+
+  - The 7 common models are efficientnet_b0, gat, gin, mobilenet_v3_small, resnet50, resnext50 and vgg16.
+    efficientnet_b0, resnet50, vgg16 (and convnext_tiny) only have a weak output check: their files have no weights.
+- Failures, all known causes (see `fusion/COST_MODEL_DATA.md` §4):
+  - convnext_tiny, every agent: LLVM SLPVectorizer assertion while compiling.
+  - bart, bert and vit_b_16, agents A and C (raw and pre-fused): LLVM translation failure,
+    `unrealized_conversion_cast` in `omp.wsloop`.
+  - t5, A raw and C raw: process killed (exit 137); the job ended `OUT_OF_MEMORY`.
+  - B fails only on convnext_tiny.
+- Per-model numbers: `results_blocks7.md` / `.csv`. Plots: `results_blocks7.png` (heatmap + geomean) and
+  `results_blocks7_per_model.png` (one panel per model).
+
+### Export
+- `scripts/fusion_data/pack_results.sh` was run on 2026-12-02 20:15. Output:
+  `/scratch/mh8826/fusion_export_20261202_2015/fusion_export_20261202_2015.zip` (1.1 GB, 6,151 files, final
+  checkpoints only).
+- It holds the A–C evaluations (complete) but not D and v5, which had not run yet. Re-run it once they finish.
+
+### Pending
+- The D and v5 full-model evaluations, then the final comparison of all 10 versions (`plot_eval_blocks7.py`,
+  `plot_eval_blocks7_bars.py`).
+- Offered, not started: bisection of the failing schedules (bart A, convnext); a t5 re-run alone on a node; the
+  cost-model dataset builder (`fusion/COST_MODEL_DATA.md`).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

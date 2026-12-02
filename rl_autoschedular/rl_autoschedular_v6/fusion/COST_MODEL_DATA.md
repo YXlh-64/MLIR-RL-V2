@@ -115,3 +115,4 @@ Open: bisect the schedule to find which op / action triggers the first two (offe
 
 ## 5. Log
 - 2026-12-02: document opened. Inventory as above. No builder or profiling job written yet.
+- 2026-12-03: A–C full-model evals finished (D, v5 queued); bert / vit_b_16 also fail in the raw versions of A and C with the same LLVM translation error. Still nothing built.
