@@ -838,6 +838,21 @@ Run (login node):
 - First run of the plot at ~02:55: A raw and A pre-fused had finished gat and gin, and all four output checks were
   right (full strength). The other jobs were pending.
 
+### 2026-12-02 — full-model evaluation configs for row D (raw + pre-fused)
+- D finished training (2026-12-02 12:01, 28.4 h).
+- `config/fusion/blocks7_D_eval_{raw,prefused}.json`: copies of `blocks7_D_eval_fullmodel.json` with `prefuse`
+  off/on and `multi_producer_tf` on in both (D's TF action). Raw baseline as for A–C. Apart from tags and
+  `results_dir`, `blocks7_D_eval_raw.json` is identical to `blocks7_C_eval_raw.json`, and likewise for prefused:
+  the two eval versions of C and D differ only in the trained checkpoint.
+- `scripts/fusion_data/eval_blocks7.sh`: `EVAL_OUT=<existing eval_blocks7 folder>` adds the rows to that folder.
+  - Its `agents.tsv` is extended; a row already in it is refused, and nothing there is overwritten.
+  - The summary job then also waits for that folder's evals still queued or running, so one
+    comparison / `plot_eval_blocks7.py` covers A–D.
+- State when prepared: of the A–C evals, A_prefused, B_raw, B_prefused and C_prefused had COMPLETED; A_raw and
+  C_raw were RUNNING.
+- Checked: both D configs load through the v6 `Config` (prefuse False/True, `multi_producer_tf` True);
+  `bash -n`; pytest `fusion/tests` 170 passed. Not submitted (command in COMMANDS.md §11).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

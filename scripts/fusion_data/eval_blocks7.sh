@@ -9,6 +9,9 @@
 # Run from the repo root on a login node:
 #   bash scripts/fusion_data/eval_blocks7.sh            # rows A B C
 #   bash scripts/fusion_data/eval_blocks7.sh D          # later, when D has finished
+#   EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/<timestamp> bash scripts/fusion_data/eval_blocks7.sh D
+#        add the rows to an EXISTING eval folder (its agents.tsv is extended, nothing there is overwritten),
+#        so one comparison / plot covers all agents
 # Size per job (env): EVAL_CPUS (default 64), EVAL_MEM (default 256G), EVAL_TIME (default 2-00:00:00).
 # Each model runs with 8 OpenMP threads (as the baselines were timed); EVAL_CPUS/8 models run at once.
 # Output: /scratch/mh8826/fusion_runs/eval_blocks7/<timestamp>/
@@ -25,14 +28,22 @@ for row in "${ROWS[@]}"; do
         [[ -f config/fusion/blocks7_${row}_eval_$v.json ]] || { echo "missing config/fusion/blocks7_${row}_eval_$v.json"; exit 1; }
     done
 done
-OUT=$RUNS/eval_blocks7/$(date +%Y%m%d_%H%M)
+if [[ -n ${EVAL_OUT:-} ]]; then
+    OUT=$EVAL_OUT
+    [[ -f $OUT/agents.tsv ]] || { echo "EVAL_OUT=$OUT has no agents.tsv"; exit 1; }
+    for row in "${ROWS[@]}"; do
+        ! grep -q "^${row}_" "$OUT/agents.tsv" || { echo "row $row is already in $OUT/agents.tsv"; exit 1; }
+    done
+else
+    OUT=$RUNS/eval_blocks7/$(date +%Y%m%d_%H%M)
+fi
 mkdir -p "$OUT" logs
 EVAL_CPUS=${EVAL_CPUS:-64}; EVAL_MEM=${EVAL_MEM:-256G}; EVAL_TIME=${EVAL_TIME:-2-00:00:00}
 (( EVAL_CPUS % 8 == 0 )) || { echo "EVAL_CPUS must be a multiple of 8"; exit 1; }
 PARALLEL=$(( EVAL_CPUS / 8 ))
 export FUSION_OMP_THREADS=8 FUSION_EXEC_WORKERS=$PARALLEL
 
-: > "$OUT/agents.tsv"   # label  config  checkpoint_dir  step  result_json  (read by plot_eval_compare.py)
+[[ -n ${EVAL_OUT:-} ]] || : > "$OUT/agents.tsv"   # label config checkpoint_dir step result_json (plot_eval_compare.py)
 ids=()
 for row in "${ROWS[@]}"; do
     for v in raw prefused; do
@@ -47,6 +58,12 @@ for row in "${ROWS[@]}"; do
         echo "$(date '+%F %T') eval_$label $id" >> "$RUNS/blocks7_jobs.txt"
     done
 done
+if [[ -n ${EVAL_OUT:-} ]]; then   # the summary also waits for evals of this folder that are still queued / running
+    for label in $(cut -f1 "$OUT/agents.tsv"); do
+        old=$(awk -v n="eval_$label" '$3 == n {id=$4} END {print id}' "$RUNS/blocks7_jobs.txt")
+        [[ -n $old && -n $(squeue -h -j "$old" 2>/dev/null) ]] && ids+=("$old")
+    done
+fi
 dep=$(IFS=:; echo "${ids[*]}")
 id=$(sbatch --parsable --dependency="afterany:$dep" --job-name=eval-b7-summary scripts/fusion_data/sbatch/step.sbatch \
      python scripts/fusion_data/plot_eval_compare.py "$OUT")

@@ -244,7 +244,8 @@ Submit (login node, repo root): 6 jobs (3 agents x 2 versions) + one summary job
 ```bash
 cd /scratch/mh8826/MLIR-RL
 bash scripts/fusion_data/eval_blocks7.sh            # rows A B C; prints the job ids
-# later, when D has finished:  bash scripts/fusion_data/eval_blocks7.sh D
+# row D (finished 2026-12-02), added to the SAME folder as A-C so one comparison covers all four agents:
+EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233 bash scripts/fusion_data/eval_blocks7.sh D
 ```
 Per job: compute + bergamo, 64 cores (8 models at once x 8 OpenMP threads), 256G, 2 days
 (change with EVAL_CPUS / EVAL_MEM / EVAL_TIME, e.g. `EVAL_CPUS=32 EVAL_MEM=128G bash ...` to fit a busy queue).
