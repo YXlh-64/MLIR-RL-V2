@@ -11,6 +11,15 @@ from rl_autoschedular_v6.utils.config import Config
 ACTIVATION = nn.ReLU
 
 
+def _make_embedding() -> 'TransformerEmbedding':
+    """Fusion layer (learned_subset_tf): the K-candidate embedding when on; off: TransformerEmbedding, as before."""
+    from rl_autoschedular_v6.fusion import learned_subset
+    if learned_subset.active() is None:
+        return TransformerEmbedding()
+    from rl_autoschedular_v6.fusion.subset_model import SubsetTransformerEmbedding
+    return SubsetTransformerEmbedding()
+
+
 class HiearchyModel(nn.Module):
     """Hierarchical reinforcement learning model for MLIR code optimization.
 
@@ -103,7 +112,7 @@ class ValueModel(nn.Module):
         """Initialize the model."""
         super(ValueModel, self).__init__()
 
-        self.embedding = TransformerEmbedding()
+        self.embedding = _make_embedding()
 
         self.network = nn.Sequential(
             nn.Linear(self.embedding.output_size, 512),
@@ -170,7 +179,7 @@ class PolicyModel(nn.Module):
 
         self.log_std = Interchange.log_std
 
-        self.embedding = TransformerEmbedding()
+        self.embedding = _make_embedding()
 
         self.backbone = nn.Sequential(
             nn.Linear(self.embedding.output_size, 512),
@@ -193,6 +202,14 @@ class PolicyModel(nn.Module):
                 nn.Linear(512, output_size)
             ))
 
+        # Fusion layer (learned_subset_tf = learned): pointer-style head for TF's subset bits. Created last,
+        # and only when on, so the switch-off network (and its initialisation order) is unchanged.
+        if getattr(self.embedding, 'is_subset_embedding', False):
+            from rl_autoschedular_v6.fusion import learned_subset
+            if learned_subset.active().learned:
+                from rl_autoschedular_v6.fusion.subset_model import SubsetHead
+                self.subset_head = SubsetHead(self.embedding.d_model)
+
     def __call__(self, obs: torch.Tensor) -> list[Optional[Distribution]]:
         return super().__call__(obs)
 
@@ -205,6 +222,9 @@ class PolicyModel(nn.Module):
         Returns:
             The distributions for each action.
         """
+        if getattr(self.embedding, 'is_subset_embedding', False):   # fusion layer, learned_subset_tf on
+            from rl_autoschedular_v6.fusion.subset_model import policy_logits
+            return ActionSpace.distributions(obs, *policy_logits(self, obs))
         embedded = self.backbone(self.embedding(obs))
         actions_logits = [head(embedded) if head else None for head in self.heads]
 

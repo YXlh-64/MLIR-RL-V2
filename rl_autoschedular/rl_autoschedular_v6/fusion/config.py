@@ -24,10 +24,18 @@ class FusionConfig:
     tile_guard_params: dict = field(default_factory=dict)  # M5 thresholds (validated in tile_guard.py)
     units: dict = field(default_factory=dict)  # M3 offline builder parameters (validated in units.py)
     sampling_weights: str = ''     # JSON {benchmark: weight}; '' = uniform, as v5 (fusion/sampling.py)
+    # Learned producer subset for TF (fusion/learned_subset.py): 'off' | 'learned' | 'random' (control row).
+    learned_subset_tf: str = 'off'
+    learned_subset_params: dict = field(default_factory=dict)  # validated in learned_subset.SubsetParams
 
     # Switches that make Benchmarks.__init__ call apply_fusion. sampling_weights is not one:
     # it is read where the iteration's benchmarks are drawn (fusion/sampling.py).
+    # learned_subset_tf is not one either: it acts in Env / actions / observation / model, not at load.
     MODULE_FLAGS = ('prefuse', 'producer_select', 'tile_guard', 'multi_producer_tf')
+
+    def __post_init__(self):
+        from rl_autoschedular_v6.fusion.learned_subset import validate
+        validate(self)
 
     @property
     def any_enabled(self) -> bool:

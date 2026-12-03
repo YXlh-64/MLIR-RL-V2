@@ -26,8 +26,10 @@ Every change to existing v6 files, and every decision, is logged in [CHANGES.md]
 | Eval set | `eval_set.py` | — | Loader of `config/fusion/eval_set.json`, the single source of truth for the evaluation/exclusion list. |
 | Sampling | `sampling.py` | §4.2 (weighting) | Weighted draw of the iteration's benchmarks (`fusion.sampling_weights`); off = v5 uniform `randperm`. |
 
-Out of scope: **multi-producer TF (R11)**. TF still fuses one producer, and D+ = D + tile guard only.
-A set of producer tokens in the observation is also out of scope (it would change the network).
+Added later (blocks7 rows): **multi-producer TF** by rule (`multi_tf.py`, `multi_producer_tf`, rows C/D) and
+**learned producer subset** (`learned_subset.py` + `subset_*.py`, `learned_subset_tf`, rows E/E_rand: the agent sees
+K candidate producers and chooses which ones TF fuses; this one changes the observation, the network and TF's
+parameters, and only when on). Design: [LEARNED_SUBSET_DESIGN.md](LEARNED_SUBSET_DESIGN.md).
 
 ## Switches (`fusion` section of the config)
 
@@ -38,6 +40,10 @@ A set of producer tokens in the observation is also out of scope (it would chang
   "tile_guard": false,         // M5: mask unprofitable TF tile sizes
   "tile_guard_params": {"max_recompute": 8.0, "l2_bytes": 1048576, "element_bytes": 4},
   "sampling_weights": "",      // JSON {benchmark: weight}; "" = uniform as v5 (fusion/sampling.py)
+  "multi_producer_tf": false,  // TF fuses every non-linked, single-use producer (multi_tf.py, rows blocks7 C, D)
+  "learned_subset_tf": "off",  // "learned" | "random": agent-chosen producer subset (learned_subset.py, rows blocks7 E, E_rand)
+  "learned_subset_params": {"max_candidates": 4, "include_init_candidates": true, "linked_rule": "greedy_operand",
+                            "empty_subset": "tp", "on_transform_failure": "penalty"},   // provisional defaults
   "units": {"min_ops": 5, "max_ops": 25, "global_span_fraction": 0.25, "global_min_users": 3,
             "eval_set": "config/fusion/eval_set.json"}   // offline M3 builder only (leakage guard)
 }
@@ -52,6 +58,10 @@ Unknown keys are rejected. `units` and `tile_guard_params` are passive: they don
 - `env.py`: in `__init_op_state`, if `producer_select` is on, `select_producer(...)` replaces the `producers[-1]` result. No loaded feature is modified (see CHANGES.md, MUST FIX 4).
 - `actions/tiled_fusion.py`: `TiledFusion.action_mask` ANDs the tile-guard mask with the inherited Tiling mask when `tile_guard` is on.
 - `ppo.py` / `distributed.py`: the iteration's benchmarks come from `sample_bench_indices` (uniform `randperm` as v5 unless `sampling_weights` is set).
+- `learned_subset_tf` (all behind `learned_subset.active()`, off = previous code path): `state.py` (`fusion_candidates` field),
+  `env.py` (candidate list), `observation.py` (`active_parts`), `actions/__init__.py` (`action_by_index`),
+  `actions/tiled_fusion.py` (TF parameters, mask, history, distribution, sampling, strings), `model.py` (embedding, subset head),
+  `ppo.py` (`subset_*` log keys). Full list and shapes: LEARNED_SUBSET_DESIGN.md §4–5.
 - Step 0: all v6 imports changed from `rl_autoschedular_v5` to `rl_autoschedular_v6`.
 
 The standard entry points work unchanged: `scripts/train/train.sh` and `scripts/eval/eval.sh` with a config whose `implementation` is `rl_autoschedular_v6`. No wrapper scripts are needed.
@@ -85,6 +95,19 @@ python -m pytest rl_autoschedular/rl_autoschedular_v6/fusion/tests -q
 | C | `C.json` | units | on | off | off |
 | D | `D.json` | units | on | on | off |
 | D+ | `D_plus.json` | units | on | on | on |
+
+blocks7 rows (data `data/fusion_blocks7/blocks`, 1,200 iterations, seed 42; `scripts/fusion_data/COMMANDS.md` §9–14):
+
+| Row | Train config | prefuse | multi_producer_tf | learned_subset_tf |
+|---|---|---|---|---|
+| A | `blocks7_A.json` | off | off | off |
+| B | `blocks7_B.json` | on | off | off |
+| C | `blocks7_C.json` | on | on | off |
+| D | `blocks7_D.json` | off | on | off |
+| E | `blocks7_E.json` | on | off (rejected) | learned |
+| E_rand | `blocks7_E_rand.json` | on | off (rejected) | random |
+
+E vs C = learned subset vs "all producers" by rule; E vs E_rand = learning the subset vs a random subset.
 
 - **Evaluation:** use `<row>_eval_fullmodel.json` with `scripts/eval/eval_fullmodel.sh --checkpoints-dir <train results_dir>/models`. It has the same `fusion` section and limits as its training config, its own `results_dir` (`<train results_dir>_fullmodel_eval`), and runs on `data/full_models` with `results/fusion_units_results/baselines/mlir/eval_fullmodel.json`.
 - **B (module alone, no agent):** no training. Prefuse the unit files and the full models with the M2 CLI into new folders, then time them with `scripts/baseline/baseline_fullmodels.py --models-dir <prefused dir>`. (`get_base.py` uses the pre-V5 API and cannot be used.) Compare with the unfused baselines (R12).

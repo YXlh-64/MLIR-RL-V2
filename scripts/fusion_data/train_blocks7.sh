@@ -7,6 +7,7 @@
 # Run from the repo root, on a login node, after run_blocks7.sh:
 #   bash scripts/fusion_data/train_blocks7.sh            # rows A B C (the first submission, 2026-11-30)
 #   bash scripts/fusion_data/train_blocks7.sh D          # only row D (added 2026-12-01)
+#   bash scripts/fusion_data/train_blocks7.sh E E_rand   # learned / random producer subset (added 2026-12-03)
 # A row whose results dir already exists is refused (train.py would stop anyway; use --resume by hand to continue).
 set -eo pipefail
 cd "$(dirname "$0")/../.."

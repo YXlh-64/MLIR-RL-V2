@@ -14,6 +14,7 @@ from .tiled_fusion import TiledFusion
 from .interchange import Interchange
 from .vectorization import Vectorization
 from rl_autoschedular_v6.state import OperationState
+from rl_autoschedular_v6.fusion import learned_subset
 import torch
 from torch.distributions import Distribution, Categorical
 from typing import Optional
@@ -73,6 +74,10 @@ class ActionSpace:
 
         cum_sizes = cls.cumulative_params_sizes()
         params = index[cum_sizes[action_idx]:cum_sizes[action_idx + 1]].long().tolist()
+        # Fusion layer (learned_subset_tf): TF's index = tile sizes (max_num_loops) + one fuse bit per candidate slot.
+        if action_type is TiledFusion and learned_subset.active() is not None:
+            loops = Tiling.params_size()
+            return TiledFusion(params[:loops], state, subset_bits=params[loops:])
         return action_type(params, state)
 
     @classmethod
