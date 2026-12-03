@@ -246,6 +246,15 @@ class Observation:
     ]
 
     @classmethod
+    def active_parts(cls) -> list[type[ObservationPart]]:
+        """`parts`, except with fusion.learned_subset_tf on: ProducerOpFeatures -> K candidate slots."""
+        from rl_autoschedular_v6.fusion import learned_subset
+        if learned_subset.active() is None:
+            return cls.parts
+        from rl_autoschedular_v6.fusion.subset_observation import CandidateProducers
+        return [CandidateProducers if part is ProducerOpFeatures else part for part in cls.parts]
+
+    @classmethod
     def cumulative_sizes(cls) -> list[int]:
         """Get cumulative sizes of all observation parts.
 
@@ -253,7 +262,7 @@ class Observation:
             List of cumulative sizes of all observation parts.
         """
         sizes = [0]
-        for part in cls.parts:
+        for part in cls.active_parts():
             sizes.append(sizes[-1] + part.size())
         return sizes
 
@@ -267,7 +276,7 @@ class Observation:
         Returns:
             The index of the part in the observations.
         """
-        return cls.parts.index(part)
+        return cls.active_parts().index(part)
 
     @classmethod
     def get_part(cls, obs: torch.Tensor, part: type[ObservationPart], squeeze: bool = True) -> torch.Tensor:
@@ -313,7 +322,7 @@ class Observation:
         Returns:
             The full observation tensor.
         """
-        obs_parts = [part.from_state(state) for part in cls.parts]
+        obs_parts = [part.from_state(state) for part in cls.active_parts()]
         return torch.cat(obs_parts).unsqueeze(0)
 
     @classmethod

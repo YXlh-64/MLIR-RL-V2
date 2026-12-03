@@ -23,6 +23,7 @@ from rl_autoschedular_v6.utils.log import print_alert, print_error, print_info, 
 from rl_autoschedular_v6.utils.dask_manager import DaskManager
 from rl_autoschedular_v6.fusion.sampling import sample_bench_indices
 from rl_autoschedular_v6.fusion.multi_tf import iteration_summary
+from rl_autoschedular_v6.fusion import learned_subset
 from time import time
 from typing import Optional
 
@@ -144,8 +145,12 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
     ]
 
     # Fusion layer: per-iteration TF outcomes, every row (logs/train/tf_actions; fusion/multi_tf.py)
-    fl['train/tf_actions'].append(json.dumps({'step': step, **iteration_summary(
-        [s.transformation_history for s in states], [r[0] for r in results], timed_out)}))
+    tf_line = {'step': step, **iteration_summary(
+        [s.transformation_history for s in states], [r[0] for r in results], timed_out)}
+    if learned_subset.active() is not None:   # fusion layer, learned_subset_tf: chosen subsets, failure rate per class
+        tf_line.update(learned_subset.iteration_summary(
+            [s.transformation_history for s in states], [r[0] for r in results], timed_out))
+    fl['train/tf_actions'].append(json.dumps(tf_line))
 
     all_rewards, all_speedups, all_exec_times, cache_misses, worker_times = tuple(zip(*results))
     new_cache_data: dict[str, dict[str, int]] = {}

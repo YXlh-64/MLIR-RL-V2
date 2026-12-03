@@ -7,10 +7,12 @@ tiling and fusion of producer-consumer operations.
 from rl_autoschedular_v6.utils.log import print_alert
 from rl_autoschedular_v6.utils.config import Config
 from rl_autoschedular_v6.fusion.config import load_fusion_config
+from rl_autoschedular_v6.fusion import learned_subset
 from .tiled_parallelization import TiledParallelization
 from rl_autoschedular_v6.transforms import transform_TF, transform_TF_multi, transform_tile
 from rl_autoschedular_v6.state import BenchmarkFeatures, OperationFeatures, OperationState
 from typing import Optional, Union, overload
+import torch
 
 
 class TiledFusion(TiledParallelization):
@@ -29,6 +31,9 @@ class TiledFusion(TiledParallelization):
     resolved: bool = False             # multi_tf.resolve already ran (or the producers came from a string)
     tf_mode: str = 'primary_only'      # all_fused | fallback_primary | primary_only (logged per iteration)
     tf_stats: dict = {}                # edge classes of extras fused / left out / dropped (never mutated in place)
+
+    # --- fusion layer, `learned_subset_tf` (fusion/learned_subset.py). None: switch off or no subset given ---
+    subset_bits: Optional[list[int]] = None   # one fuse bit per candidate slot (K), as sampled
 
     @overload
     def __new__(cls, parameters: list[int], state: OperationState, /, **extras) -> Union[TiledParallelization, 'TiledFusion']:
@@ -53,9 +58,15 @@ class TiledFusion(TiledParallelization):
     def __new__(cls, *args, **kwargs):
         if not args and not kwargs:
             return super().__new__(cls)
+        # Fusion layer (learned_subset_tf): the subset bits are TF-only; only given when the switch is on.
+        subset_bits = kwargs.pop('subset_bits', None)
         trial_instance = TiledParallelization(*args, **kwargs)
         if all(p == 0 for p in trial_instance.parallel_params):
             # This becomes just a tiled parallelization and not a tiled fusion
+            return trial_instance
+        if subset_bits is not None and not any(subset_bits):
+            # Empty subset = TP of the consumer (empty_subset 'tp', PROVISIONAL decision 3). Marked for the log.
+            trial_instance.from_empty_subset = True
             return trial_instance
 
         return super().__new__(cls)
@@ -67,8 +78,18 @@ class TiledFusion(TiledParallelization):
         /, *,
         producer_tag: Optional[str] = None,
         producer_operand_idx: Optional[int] = None,
+        subset_bits: Optional[list[int]] = None,
         **extras
     ):
+        subset_stats = None
+        if subset_bits is not None:
+            # Fusion layer (learned_subset_tf): fuse exactly the sampled candidates, nearest the consumer first.
+            if state is None or state.fusion_candidates is None:
+                raise ValueError('subset_bits need a state with fusion candidates (learned_subset_tf on)')
+            subset_bits = [int(b) for b in subset_bits]
+            chosen = learned_subset.chosen(state.fusion_candidates, subset_bits)
+            extras['multi_producers'] = learned_subset.fusion_order(chosen)
+            subset_stats = learned_subset.choice_stats(state.fusion_candidates, subset_bits)
         args_is_none = [
             producer_tag is None,
             producer_operand_idx is None
@@ -95,6 +116,14 @@ class TiledFusion(TiledParallelization):
         self.resolved = self.multi_producers is not None
         self.tf_mode = 'all_fused' if self.multi_producers else 'primary_only'
         self.tf_stats = {}
+        if subset_bits is not None:
+            self.set_subset(subset_bits, subset_stats)
+
+    def set_subset(self, bits: list[int], stats: dict):
+        """Learned-subset TF: record the slot bits (history, log); multi_producers is already the chosen subset."""
+        self.subset_bits = list(bits)
+        self.tf_mode = learned_subset.active().mode      # 'learned' | 'random' (outcome label in tf_actions)
+        self.tf_stats = stats
 
     def set_multi_producers(self, producers: Optional[list[tuple[str, int]]], mode: str, stats: dict):
         """Fuse `producers` (fusion order, primary included) instead of the primary only; None: v5 TF."""
@@ -117,6 +146,20 @@ class TiledFusion(TiledParallelization):
     def from_str(cls, state: OperationState, action_str: str):
         head, _, rest = action_str.partition('(')
         tags, sep, params = rest.partition(';')
+        if sep and learned_subset.active() is not None:   # learned subset: TPF(t1[+t2...];params), any subset
+            action = super().from_str(state, f'{head}({params}')
+            if isinstance(action, TiledFusion):
+                cset = state.fusion_candidates
+                names = tags.split('+')
+                unknown = set(names) - set(cset.tags())
+                if unknown:
+                    raise ValueError(f'{action_str}: {sorted(unknown)} not among the candidates {cset.tags()}')
+                bits = [int(c.tag in names) for c in cset.candidates]
+                bits += [0] * (learned_subset.active().k - len(bits))     # same length as a sampled index (K)
+                action.set_multi_producers(
+                    learned_subset.fusion_order(learned_subset.chosen(cset, bits)), 'all_fused', {})
+                action.set_subset(bits, learned_subset.choice_stats(cset, bits))
+            return action
         if sep and '+' in tags:   # multi-producer TF (fusion layer): TPF(t1+t2;params)
             operand = {t: min(i for p, i in state.operation_features.producers if p == t) for t in tags.split('+')}
             action = super().from_str(state, f'{head}({params}')
@@ -156,7 +199,60 @@ class TiledFusion(TiledParallelization):
                 Config().max_num_loops, Config().num_tile_sizes,
             )
             mask = mask & guard.reshape(-1)
+        # Fusion layer (learned_subset_tf): + one entry per candidate slot (True = holds a candidate).
+        subset = learned_subset.active()
+        if subset is not None:
+            from rl_autoschedular_v6.fusion.subset_action import slot_mask
+            mask = torch.cat((mask, slot_mask(state, subset.k)))
         return mask
+
+    # --- Fusion layer (learned_subset_tf): TF parameters = tile sizes + K fuse bits. Off: Tiling's methods. ---
+
+    @classmethod
+    def params_size(cls):
+        subset = learned_subset.active()
+        return super().params_size() + (subset.k if subset is not None else 0)
+
+    @classmethod
+    def mask_size(cls):
+        subset = learned_subset.active()
+        return super().mask_size() + (subset.k if subset is not None else 0)
+
+    @classmethod
+    def history_size(cls):
+        subset = learned_subset.active()
+        return super().history_size() + (Config().truncate * subset.k if subset is not None else 0)
+
+    @classmethod
+    def action_history(cls, seq):
+        history = super().action_history(seq)
+        subset = learned_subset.active()
+        if subset is None:
+            return history
+        from rl_autoschedular_v6.fusion.subset_action import bits_history
+        return torch.cat((history, bits_history(seq, Config().truncate, subset.k)))
+
+    @classmethod
+    def distribution(cls, logits):
+        subset = learned_subset.active()
+        if subset is None:
+            return super().distribution(logits)
+        from rl_autoschedular_v6.fusion.subset_action import TFSubsetDistribution
+        return TFSubsetDistribution(logits, subset, Config().max_num_loops, Config().num_tile_sizes)
+
+    @classmethod
+    def distribution_stats(cls, distribution, index, eps_distribution, eps=None):
+        if learned_subset.active() is None:
+            return super().distribution_stats(distribution, index, eps_distribution, eps)
+        from rl_autoschedular_v6.fusion import subset_action
+        return subset_action.stats(distribution, index, eps_distribution, eps)
+
+    @classmethod
+    def sample(cls, distribution, eps_distribution, num_loops, uniform, greedy):
+        if learned_subset.active() is None:
+            return super().sample(distribution, eps_distribution, num_loops, uniform, greedy)
+        from rl_autoschedular_v6.fusion import subset_action
+        return subset_action.sample(distribution, eps_distribution, uniform, greedy)
 
     def fused_tag(self, producer_tag: str) -> str:
         return f'{producer_tag}_{self.consumer_tag}'

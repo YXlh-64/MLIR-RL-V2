@@ -287,3 +287,61 @@ FULL_MODELS=1 bash scripts/fusion_data/pack_results.sh       # + the 12 exported
 ```
 Then on your own machine: `scp mh8826@<cluster login host>:/scratch/mh8826/fusion_export_<timestamp>/fusion_export_<timestamp>.zip .`
 Run it after the eval jobs finish, or the eval results in the zip are partial (the script warns).
+
+## 13. Learned producer subset, Phase 0: candidates per consumer (added 2026-12-03, updated the same day)
+Read-only statistics to choose K and whether init producers are offered (see `rl_autoschedular_v6/fusion/CHANGES.md`,
+2026-12-03). Nothing is timed or transformed. It uses the same candidate builder as the agent
+(`fusion/learned_subset.build_candidates`), so run the tests of §14 step 1 first.
+Denominator: TF-eligible ops; groups all / train (blocks in `base_train.json`) / val / no_baseline / per model.
+```bash
+cd /scratch/mh8826/MLIR-RL
+# quick trial on the login node (100 blocks, a few minutes), in a subshell so the login shell keeps no OMP=1
+( source scripts/analysis/gap1/env.sh
+  CONFIG_FILE_PATH=config/fusion/blocks7_C.json python scripts/fusion_data/candidate_stats.py --limit 100 \
+      --out /scratch/mh8826/fusion_runs/candidate_stats/trial100.json )
+# full run (4,498 blocks, prefused as rows B/C/E train on): one light job (2 cores, 16G, 4 h limit)
+sbatch --mem=16G --time=04:00:00 --job-name=fd-candidate-stats --export=ALL,CONFIG_FILE_PATH=config/fusion/blocks7_C.json \
+    scripts/fusion_data/sbatch/step.sbatch \
+    python scripts/fusion_data/candidate_stats.py --out /scratch/mh8826/fusion_runs/candidate_stats/blocks7_prefused.json
+# optional: raw blocks (rows A/D)
+sbatch --mem=16G --time=04:00:00 --job-name=fd-candidate-stats-raw --export=ALL,CONFIG_FILE_PATH=config/fusion/blocks7_C.json \
+    scripts/fusion_data/sbatch/step.sbatch \
+    python scripts/fusion_data/candidate_stats.py --no-prefuse --out /scratch/mh8826/fusion_runs/candidate_stats/blocks7_raw.json
+```
+Outputs: `<out>.json` (all groups), `<out>.md` (table + K coverage, also printed; log `logs/fd_step_<jobid>.out`),
+`<out>_records.jsonl` (one line per op). The script refuses to overwrite `<out>`.
+Send back `blocks7_prefused.md`.
+
+## 14. Rows blocks7 E (learned producer subset) and E_rand (random subset) (added 2026-12-03)
+Design: `rl_autoschedular_v6/fusion/LEARNED_SUBSET_DESIGN.md`. Both rows = row C without `multi_producer_tf`, plus
+`learned_subset_tf` = `learned` (E) or `random` (E_rand); same data, seed 42, 1,200 iterations, prefuse on, resources
+as A–D. Results: `/scratch/mh8826/fusion_runs/blocks7_E`, `/scratch/mh8826/fusion_runs/blocks7_E_rand`.
+In order (repo root, login node):
+```bash
+cd /scratch/mh8826/MLIR-RL
+# 1. compile + tests (subshell: env.sh exports OMP_NUM_THREADS=1, which must not leak into the submitting shell)
+( source scripts/analysis/gap1/env.sh
+  for f in $(find rl_autoschedular/rl_autoschedular_v6 scripts/fusion_data -name "*.py" -not -path "*__pycache__*"); do python -m py_compile "$f" || echo "FAIL $f"; done
+  PYTHONPATH=$HOME/.local/pytest-lib:$PYTHONPATH python -m pytest rl_autoschedular/rl_autoschedular_v6/fusion/tests -q )
+#    the new / extended tests: fusion/tests/test_learned_subset.py, fusion/tests/test_regression_v5.py (switch off = v5)
+
+# 2. candidate statistics: §13 (trial, then the full job). Send back blocks7_prefused.md.
+
+# 3. set K / init from the results: edit "learned_subset_params" (max_candidates, include_init_candidates; also
+#    linked_rule / empty_subset if decided) in ALL SIX files, identically:
+#      config/fusion/blocks7_E.json, blocks7_E_eval_raw.json, blocks7_E_eval_prefused.json,
+#      config/fusion/blocks7_E_rand.json, blocks7_E_rand_eval_raw.json, blocks7_E_rand_eval_prefused.json
+#    (test_row_e_configs checks that the six files agree); optionally also the defaults in
+#    fusion/learned_subset.py (SubsetParams); re-run step 1.
+
+# 4. training (each refuses if its results dir exists; afterok / no dependency as for A-D)
+bash scripts/fusion_data/train_blocks7.sh E E_rand
+squeue -u $USER
+python3 scripts/fusion_data/tf_stats.py --last 50 /scratch/mh8826/fusion_runs/blocks7_{C,E,E_rand}   # TF outcomes
+tail -n 1 /scratch/mh8826/fusion_runs/blocks7_E/logs/train/tf_actions        # subset_* keys: chosen classes, failure rate per class
+
+# 5. evaluation after both finish (model_1200.pt), added to the existing blocks7 eval folder:
+EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233 bash scripts/fusion_data/eval_blocks7.sh E E_rand
+```
+E_rand in evaluation: the tiles are greedy (as every row) but the subset bits stay random (p = 0.5 per candidate),
+so its full-model numbers vary with the seed.

@@ -21,6 +21,7 @@ Everything big (data, baselines, runs, checkpoints) lives outside git: `data/`, 
 | `plot_blocks7.py` | older A–C curves (kept) |
 | `tf_stats.py` | tiled-fusion outcomes per row from `logs/train/tf_actions` |
 | `smoke_multi_tf.py` | offline check of multi-producer TF on real blocks |
+| `candidate_stats.py` | candidate producers per TF-eligible op (choice of K for rows E / E_rand; COMMANDS.md §13) |
 | `eval_blocks7.sh [rows\|v5]` | full-model eval, raw + pre-fused versions, output check (`EVAL_OUT=` to extend a folder) |
 | `plot_eval_blocks7.py` | eval heatmap + geomean raw vs pre-fused (works while jobs run) |
 | `plot_eval_blocks7_bars.py` | eval bars, one panel per model |

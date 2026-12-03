@@ -892,6 +892,94 @@ Run (login node):
 - Branch check before pushing: working tree clean; the largest file added since `origin/fusion-v6` is CHANGES.md
   (91 KB). Not pushed by Claude (no GitHub credentials in this shell).
 
+### 2026-12-03 — learned producer-subset TF (`learned_subset_tf`, rows blocks7 E / E_rand): written, NOT run
+Goal: the agent chooses WHICH producers TF fuses (one fuse bit per candidate slot) and sees them (K candidate slots),
+instead of a fixed rule (`producers[-1]`, M4, or all producers with `multi_producer_tf`). Design and every formula:
+`fusion/LEARNED_SUBSET_DESIGN.md`. User rules for this work: read-only commands only (no Python, no `py_compile`,
+no pytest, no jobs, no commits); one switch; switch off = current v6 exactly; v5 untouched.
+**Nothing below was run**, not even `py_compile`. The commands are in `scripts/fusion_data/COMMANDS.md` §13–14.
+
+**Phase 0: `scripts/fusion_data/candidate_stats.py`** (new, read-only; first version earlier the same day, then the user's fixes)
+- For every op of every blocks7 block (prefused as B/C/E; `--no-prefuse`), initial op state via `Env`: distinct
+  producers, multi_use exclusions, candidates before the linked rule, after `greedy_operand`, after `drop_linked`,
+  non-init candidates, edge classes, producer loop tokens.
+- It calls `learned_subset.build_candidates` (no K cap, init included), the exact code the agent uses.
+- Fix 1: the denominator of every share / histogram is TF-eligible ops = `TiledFusion.is_allowed` on the op's initial
+  state. The step-0 mask is not usable: the blocks7 `order` allows only Interchange at step 0, and TF becomes available at
+  step 1 exactly when `is_allowed` holds. "All ops" is a secondary line.
+- Fix 2: group `train` = blocks listed in `base_train.json` (baseline measured); `val` = blocks of the val models;
+  `no_baseline` = train-model blocks missing from `base_train.json`.
+- Fix 3: per group, number and share of TF-eligible ops with >= 1 linked pair among their candidates, and for those ops
+  the candidate count before the rule, after greedy and after drop_linked.
+- Full run as a light `step.sbatch` job (COMMANDS.md §13).
+
+**Config switch** (`fusion/config.py`): `learned_subset_tf` ('off' default | 'learned' | 'random') and
+`learned_subset_params` (dict). `__post_init__` calls `learned_subset.validate`: unknown keys and invalid values
+rejected (also with the switch off); `multi_producer_tf`, `producer_select`, `tile_guard` rejected when on.
+Not in `MODULE_FLAGS` (it does nothing at load time; a non-empty string would also make `any_enabled` true).
+Parameters, every default PROVISIONAL (decision in brackets): `max_candidates` 4 (1), `include_init_candidates` true (2),
+`empty_subset` 'tp' (3; 'forbid' also implemented), `on_transform_failure` 'penalty' (4; the only value implemented),
+`linked_rule` 'greedy_operand' (9, new; 'drop_linked' also implemented).
+
+**New files** (`fusion/`):
+- `learned_subset.py`: settings (`active()`, the one test every hook makes; tests patch `learned_subset.load_fusion_config`),
+  validation, candidate builder (operand order; multi_use → init → linked rule → K cap; class, position, features copy),
+  `fusion_order` (nearest the consumer first), `choice_stats`, `iteration_summary` (log keys).
+- `subset_observation.py`: `CandidateProducers`, K slots of [valid | edge-class one-hot | operand one-hot | OpFeatures].
+  Decided (not provisional): the operand index is a feature (one-hot, clamped to LS − 1). It is an attribute of the
+  edge, not a slot index, and it tells which consumer load the candidate feeds.
+- `subset_action.py`: `TFSubsetDistribution` (tiles Categorical + masked Bernoulli bits; log π / entropy = sums over
+  loops and valid slots; random mode leaves the bit terms out; `forbid` conditioning), slot mask, bits history.
+- `subset_model.py`: `SubsetTransformerEmbedding` (consumer + K candidate summaries + loop tokens; producer role,
+  edge-class and operand embeddings; no slot-index embedding; padding masked), `SubsetHead` (logit_i = MLP([h_i; h_CLS]),
+  `context` argument reserved for an autoregressive version), `policy_logits`.
+- `LEARNED_SUBSET_DESIGN.md` (Phase 1 note), `tests/test_learned_subset.py`.
+
+**Hooks in existing v6 files** (each behind `learned_subset.active()`; off = the previous code path):
+- `state.py`: `OperationState.fusion_candidates: Optional = None` (last field, default None), passed on by `copy()`.
+- `env.py`: `__init_op_state` builds the candidate list and sets `producer_tag/operand/features` to the first
+  candidate (TF allowed iff >= 1 candidate). Import of `fusion.learned_subset`.
+- `observation.py`: `Observation.active_parts()` (= `parts` when off; ProducerOpFeatures → CandidateProducers when on),
+  used by `cumulative_sizes`, `part_number`, `from_state`.
+- `actions/__init__.py`: `action_by_index` splits TF's index into tiles (`max_num_loops`) and K bits → `TiledFusion(tiles, state, subset_bits=bits)`.
+- `actions/tiled_fusion.py`: `subset_bits` keyword (popped in `__new__`; empty subset → the trial TP, marked
+  `from_empty_subset`); `__init__` sets `multi_producers` = chosen candidates in fusion order; `set_subset` (bits,
+  tf_mode 'learned'/'random', stats); `from_str` learned branch (tags → bits, padded to K); classmethods
+  `params_size`, `mask_size`, `history_size`, `action_mask` (+ slot mask), `action_history` (+ bits),
+  `distribution`, `distribution_stats`, `sample`, each returning `super()`'s result when off.
+- `model.py`: `_make_embedding()` (policy and value); `PolicyModel.subset_head` created after the heads and only in
+  learned mode (switch-off parameter set and initialisation order unchanged); `PolicyModel.forward` branch.
+- `ppo.py`: the `tf_actions` line gets `subset_*` keys when on (off: the same dict, same JSON).
+
+**Tests** (written, not run):
+- `tests/test_regression_v5.py`: two tests appended (existing ones unchanged): switch-off network = v5 (state dict,
+  parameter count, no subset head); every observation, seeded sample (index, log π, entropy) and action string along
+  full seeded rollouts of the fixtures = v5. v5 is the reference because v5 and v6 `model.py`, `observation.py`,
+  `actions/__init__.py`, `actions/tiling.py`, `actions/base.py` were identical before this change (checked with `diff`).
+- `tests/test_learned_subset.py`: see the design note §10.
+
+**Configs** (new): `config/fusion/blocks7_E.json` (learned) and `blocks7_E_rand.json` (random), copies of
+`blocks7_C.json` without `multi_producer_tf`, with the switch + explicit provisional params, own tags and
+`results_dir` (`/scratch/mh8826/fusion_runs/blocks7_E`, `..._E_rand`); eval twins `blocks7_E{,_rand}_eval_{raw,prefused}.json`
+copied from `blocks7_C_eval_{raw,prefused}.json` the same way (`results_dir` `..._fullmodel_eval_{raw,prefused}`).
+`train_blocks7.sh` and `eval_blocks7.sh` already take any row name; only a usage comment was added to `train_blocks7.sh`.
+Not registered in `experiments.json` (the blocks7 rows A–D are not either).
+
+**Docs**: `fusion/README.md` (switches, integration points, blocks7 rows table), `scripts/fusion_data/README.md`
+(candidate_stats), `scripts/fusion_data/COMMANDS.md` §13 (rewritten) and §14 (rows E / E_rand, in order).
+
+**Decided without asking (not important by the user's definition), with reasons:**
+- `random` mode: bits also random in greedy evaluation (the control's policy has no learned bits); their log-prob /
+  entropy terms are left out (constants with no gradient), so its logged entropy stays comparable with C.
+- K cap: the first K candidates in operand order are kept (stable; the overflow is logged as `over_k`).
+- Candidate whose edge class cannot be computed: kept, class `unknown`.
+- TF with all-zero parallel tiles stays a TP (unchanged rule); its sampled bits are still part of log π (log π is the
+  probability of the sampled index).
+- multi_use comes from the benchmark code (`multi_tf.users_by_tag`, cached), as in row C.
+
+**Open decisions** (asked in the report of 2026-12-03): 1 (K), 2 (init), 3 (empty subset), 4 (failure), 5 (switch
+interactions, incl. tile_guard), 9 (linked rule), 10 (random mode in evaluation).
+
 ## Progress and results as of 2026-11-26 (facts only, no conclusions)
 
 ### Data pipeline (units rows)

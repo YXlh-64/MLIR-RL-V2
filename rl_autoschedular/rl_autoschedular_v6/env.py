@@ -14,6 +14,7 @@ from rl_autoschedular_v6.actions import Action, TiledFusion
 from rl_autoschedular_v6.utils.log import print_error
 from rl_autoschedular_v6.utils.config import Config
 from rl_autoschedular_v6.fusion.config import load_fusion_config
+from rl_autoschedular_v6.fusion import learned_subset
 from mlir._mlir_libs._mlir.ir import Context, Module  # type: ignore
 import os
 import random
@@ -206,6 +207,16 @@ class Env:
                 from rl_autoschedular_v6.fusion.producer_select import select_producer
                 producer_tag, producer_operand_idx = (
                     select_producer(operation_features, operation_tag, self.benchmark_data) or (None, None))
+        # Fusion layer (learned_subset_tf): candidate producers the agent chooses from. The first candidate
+        # (operand order) stands in as `producer_tag`, so TF is allowed iff there is >= 1 candidate.
+        fusion_candidates = None
+        subset = learned_subset.active()
+        if subset is not None:
+            from rl_autoschedular_v6.fusion.multi_tf import users_by_tag
+            fusion_candidates = learned_subset.build_candidates(
+                operation_features, operation_tag, self.benchmark_data, subset.params, users_by_tag(self.benchmark_data))
+            first = fusion_candidates.candidates[0] if fusion_candidates.candidates else None
+            producer_tag, producer_operand_idx = (first.tag, first.operand) if first else (None, None)
         if producer_tag is not None:
             producer_features = self.benchmark_data.operations[producer_tag].copy()
 
@@ -220,6 +231,7 @@ class Env:
             producer_features=producer_features,
             transformation_history=[[]],
             terminal=False,
+            fusion_candidates=fusion_candidates,
         )
 
         return state

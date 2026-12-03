@@ -185,6 +185,9 @@ class OperationState:
     producer_features: Optional[OperationFeatures]
     transformation_history: list[list['Action']]
     terminal: bool
+    # Fusion layer (learned_subset_tf): the consumer's candidate producers (fusion/learned_subset.CandidateSet).
+    # Always None when the switch is off.
+    fusion_candidates: Optional[object] = None
 
     @property
     def current_history(self) -> list['Action']:
@@ -255,7 +258,8 @@ class OperationState:
             self.producer_operand_idx,
             self.producer_features.copy() if self.producer_features is not None else None,
             [seq.copy() for seq in self.transformation_history],
-            self.terminal
+            self.terminal,
+            self.fusion_candidates,   # immutable (frozen dataclasses): shared, not copied
         )
 
 
