@@ -980,6 +980,16 @@ Not registered in `experiments.json` (the blocks7 rows A–D are not either).
 **Open decisions** (asked in the report of 2026-12-03): 1 (K), 2 (init), 3 (empty subset), 4 (failure), 5 (switch
 interactions, incl. tile_guard), 9 (linked rule), 10 (random mode in evaluation).
 
+**First run on the cluster (2026-12-03, Claude, after the pull):**
+- `py_compile` of every `.py` in `rl_autoschedular_v6/` and `scripts/fusion_data/`: no errors.
+- `pytest fusion/tests`: 208 passed, 1 failed: `test_multi_use_excluded_on_residual_stack`. The test was wrong, not
+  the code: its filter (2 producers, one multi_use) also matches the matmuls `m_k = h_{k-1} @ W_k outs(fill)`, whose
+  remaining candidate is the fill (class `init`, correct). Test changed to expect 3 adds with a `green` candidate and
+  3 matmuls with an `init` candidate. Re-run: **209 passed**, including the 2 new switch-off = v5 regression tests.
+- `candidate_stats.py --limit 100` (first 100 blocks = bert_L4_H512 / bert_L4_H768 / deberta_v3_xsmall only, written to
+  a scratch folder, not to `fusion_runs/candidate_stats/`): runs; 385 TF-eligible ops, candidates 0: 54, 1: 302,
+  2: 29, max 2; no linked pair. Not representative of the 30 models: the full job of COMMANDS.md §13 is still to run.
+
 ## Progress and results as of 2026-12-03 — blocks7 rows A, B, C, D (facts only, no conclusions)
 
 ### Data

@@ -149,10 +149,13 @@ def test_multi_use_excluded_on_residual_stack(monkeypatch):
     while state is not None:
         found[state.operation_tag] = state.fusion_candidates
         state = env.get_next_op_state(state)
-    adds = [t for t, cs in found.items() if cs.raw == 2 and cs.excluded['multi_use']]
-    assert adds, {t: (cs.raw, cs.tags(), cs.excluded) for t, cs in found.items()}
-    for tag in adds:
-        assert len(found[tag].candidates) == 1 and found[tag].candidates[0].edge_class == 'green'
+    # Two kinds of ops have 2 producers, one of them multi_use (h_{k-1} feeds both m_k and h_k):
+    # the adds h_k = r_k + h_{k-1} (left: r_k, green) and the matmuls m_k = h_{k-1} @ W_k outs(fill) (left: the fill, init).
+    hits = [t for t, cs in found.items() if cs.raw == 2 and cs.excluded['multi_use']]
+    assert hits, {t: (cs.raw, cs.tags(), cs.excluded) for t, cs in found.items()}
+    assert all(len(found[t].candidates) == 1 for t in hits)
+    kinds = sorted(found[t].candidates[0].edge_class for t in hits)
+    assert kinds == ['green'] * 3 + ['init'] * 3, kinds
 
 
 # ------------------------------------------------------------------------------------- observation, model
