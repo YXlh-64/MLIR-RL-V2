@@ -999,7 +999,8 @@ interactions, incl. tile_guard), 9 (linked rule), 10 (random mode in evaluation)
   (same windows, A–D finished: A 1.04x at 800–850, B 1.20x, C 1.33x, D 1.21x).
 - TF use per iteration (tf_actions, avg): E 26.3 (it. 0–50), 0.7 (400–450), 0.5 (last 50); E_rand 27.4, 1.5, 4.4;
   C 46.5, 0.4, 3.6.
-- Interim full-model evaluation of model_850 (E, E_rand): `STEP=850 bash scripts/fusion_data/eval_blocks7.sh E E_rand`,
+- Interim full-model evaluation of model_850 (E, E_rand): offered, NOT run (the user postponed it). Command if wanted:
+  `STEP=850 bash scripts/fusion_data/eval_blocks7.sh E E_rand`,
   in its own new eval folder, so the final model_1200 evaluation can still be added to
   `eval_blocks7/20261202_0233` (that script refuses a row already present in a folder). Commands: COMMANDS.md §14.
 
