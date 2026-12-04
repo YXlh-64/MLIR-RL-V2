@@ -99,7 +99,7 @@ def collect(out):
     agents = []   # (label, row, version, baseline, times, finished, checks)
     for line in open(os.path.join(out, "agents.tsv")):
         label, cfg, _, step, res = line.rstrip("\n").split("\t")
-        row, version = label.split("_", 1)
+        row, version = label.rsplit("_", 1)   # E_rand_raw -> (E_rand, raw)
         base = json.load(open(json.load(open(cfg))["eval_json_file"]))
         times, finished = read_times(res, ids.get(label))
         crashed = set() if finished else failed_in_log(ids.get(label))

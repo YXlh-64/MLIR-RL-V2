@@ -340,7 +340,8 @@ squeue -u $USER
 python3 scripts/fusion_data/tf_stats.py --last 50 /scratch/mh8826/fusion_runs/blocks7_{C,E,E_rand}   # TF outcomes
 tail -n 1 /scratch/mh8826/fusion_runs/blocks7_E/logs/train/tf_actions        # subset_* keys: chosen classes, failure rate per class
 
-# 5. evaluation after both finish (model_1200.pt), added to the existing blocks7 eval folder:
+# 5. evaluation, added to the existing blocks7 eval folder (can be submitted while training still runs: the evals
+#    then wait for the training jobs with afterok, added 2026-12-05):
 EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233 bash scripts/fusion_data/eval_blocks7.sh E E_rand
 ```
 Interim evaluation while E / E_rand are still training (added 2026-12-04): any saved checkpoint, own new folder

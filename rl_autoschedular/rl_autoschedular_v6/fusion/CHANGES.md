@@ -1004,6 +1004,19 @@ interactions, incl. tile_guard), 9 (linked rule), 10 (random mode in evaluation)
   in its own new eval folder, so the final model_1200 evaluation can still be added to
   `eval_blocks7/20261202_0233` (that script refuses a row already present in a folder). Commands: COMMANDS.md §14.
 
+### 2026-12-05 — full-model evaluation of rows E / E_rand: scripts ready
+- Eval configs `blocks7_E{,_rand}_eval_{raw,prefused}.json` checked: identical to row C's except tags, results_dir and
+  the switch (C: `multi_producer_tf`; E: `learned_subset_tf` learned / random + the same provisional params as training).
+  Same 12 models and the same raw baseline (`eval_fullmodel_no_llama.json`) as A–D and v5.
+- `eval_blocks7.sh`: if `model_1200.pt` is missing but the row's training job (from `blocks7_jobs.txt`) is still queued
+  or running, the row's eval jobs are submitted with `--dependency=afterok:<training job>` (before: refused).
+  Dry run with a fake `sbatch` and a copy of the jobs file / agents.tsv: 4 evals with afterok on 19638357 / 19638358,
+  summary afterany on the 4 evals.
+- `plot_eval_blocks7.py`: label split with `rsplit("_", 1)`; with `split("_", 1)`, `E_rand_raw` became row `E`,
+  version `rand_raw` (crash). `plot_eval_blocks7_bars.py`: tick names for E, E_rand. Checked on a copy of the eval
+  folder with an `E_rand_raw` line added: both plots written, E_rand "pending".
+- Not submitted (the user submits). At 02:20: E 1,167 / 1,200 iterations, E_rand 1,157.
+
 ## Progress and results as of 2026-12-03 — blocks7 rows A, B, C, D (facts only, no conclusions)
 
 ### Data

@@ -5,6 +5,8 @@
 # Speedup is ALWAYS against the raw baseline (no fusion): eval_fullmodel_no_llama.json, the same 12 models as before.
 # Every evaluated program is also checked against the raw model's outputs (OUTPUT_CHECK=1, fusion/output_check.py).
 # Checkpoint: the final one, models/model_1200.pt (override with STEP=<N>).
+# If model_1200.pt is not there yet but the row's training job (blocks7_jobs.txt) is still queued/running, the row's
+# evals are submitted with --dependency=afterok:<training job> (added 2026-12-05).
 #
 # Run from the repo root on a login node:
 #   bash scripts/fusion_data/eval_blocks7.sh            # rows A B C
@@ -26,8 +28,16 @@ STEP=${STEP:-1200}
 if [[ $# -eq 0 ]]; then ROWS=(A B C); else ROWS=("$@"); fi
 ckpt_dir() { if [[ $1 == v5 ]]; then echo "$RUNS/v5_model_1200/models"; else echo "$RUNS/blocks7_$1/models"; fi; }
 config_of() { if [[ $1 == v5 ]]; then echo "config/fusion/v5_1200_eval_$2.json"; else echo "config/fusion/blocks7_${1}_eval_$2.json"; fi; }
+declare -A WAIT   # row -> training job id, when the checkpoint is not there yet but the training is still running
 for row in "${ROWS[@]}"; do
-    [[ -f $(ckpt_dir "$row")/model_$STEP.pt ]] || { echo "missing $(ckpt_dir "$row")/model_$STEP.pt"; exit 1; }
+    if [[ ! -f $(ckpt_dir "$row")/model_$STEP.pt ]]; then
+        tj=$(awk -v n="train_blocks7_$row" '$3 == n {id=$4} END {print id}' "$RUNS/blocks7_jobs.txt" 2>/dev/null)
+        if [[ $row != v5 && $STEP == 1200 && -n $tj && -n $(squeue -h -j "$tj" 2>/dev/null) ]]; then
+            WAIT[$row]=$tj; echo "$row: model_1200.pt not there yet; its evals wait for training job $tj (afterok)"
+        else
+            echo "missing $(ckpt_dir "$row")/model_$STEP.pt"; exit 1
+        fi
+    fi
     for v in raw prefused; do
         [[ -f $(config_of "$row" "$v") ]] || { echo "missing $(config_of "$row" "$v")"; exit 1; }
     done
@@ -54,7 +64,8 @@ for row in "${ROWS[@]}"; do
         label=${row}_$v
         cfg=$(config_of "$row" "$v")
         echo -e "$label\t$cfg\t$(ckpt_dir "$row")\t$STEP\t$OUT/$label.json" >> "$OUT/agents.tsv"
-        id=$(bash scripts/fusion_data/submit.sh --parsable --cpus-per-task="$EVAL_CPUS" --mem="$EVAL_MEM" \
+        dep_train=(); [[ -n ${WAIT[$row]:-} ]] && dep_train=(--dependency="afterok:${WAIT[$row]}")
+        id=$(bash scripts/fusion_data/submit.sh --parsable "${dep_train[@]}" --cpus-per-task="$EVAL_CPUS" --mem="$EVAL_MEM" \
              --time="$EVAL_TIME" --job-name="eval-b7-$label" \
              scripts/fusion_data/sbatch/eval_fullmodel.sbatch "$cfg" "$(ckpt_dir "$row")" "$STEP" \
              "$OUT/$label.json" "$PARALLEL" 1)

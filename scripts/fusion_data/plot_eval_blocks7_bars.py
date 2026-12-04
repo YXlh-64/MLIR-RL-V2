@@ -26,7 +26,7 @@ import matplotlib.pyplot as plt
 from plot_eval_blocks7 import GRID, SURFACE, TEXT, TEXT2, VERSION_COLOR, collect, gmean, latest_eval_dir
 
 VERSIONS = ("raw", "prefused")
-ROW_NAME = {"A": "A", "B": "B", "C": "C", "D": "D", "v5": "v5\nref."}
+ROW_NAME = {"A": "A", "B": "B", "C": "C", "D": "D", "E": "E", "E_rand": "E\nrand", "v5": "v5\nref."}
 
 
 def main(out):
