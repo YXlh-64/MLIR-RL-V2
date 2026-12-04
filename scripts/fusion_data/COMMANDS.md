@@ -343,5 +343,14 @@ tail -n 1 /scratch/mh8826/fusion_runs/blocks7_E/logs/train/tf_actions        # s
 # 5. evaluation after both finish (model_1200.pt), added to the existing blocks7 eval folder:
 EVAL_OUT=/scratch/mh8826/fusion_runs/eval_blocks7/20261202_0233 bash scripts/fusion_data/eval_blocks7.sh E E_rand
 ```
+Interim evaluation while E / E_rand are still training (added 2026-12-04): any saved checkpoint, own new folder
+(do NOT use EVAL_OUT=.../20261202_0233 here, or the final model_1200 eval can no longer be added there):
+```bash
+STEP=850 bash scripts/fusion_data/eval_blocks7.sh E E_rand
+( source scripts/analysis/gap1/env.sh
+  python3 scripts/fusion_data/plot_blocks7_all.py                 # training curves A-D + E, E_rand so far
+  python3 scripts/fusion_data/plot_eval_blocks7.py  /scratch/mh8826/fusion_runs/eval_blocks7/<new timestamp>
+  python3 scripts/fusion_data/plot_eval_blocks7_bars.py /scratch/mh8826/fusion_runs/eval_blocks7/<new timestamp> )
+```
 E_rand in evaluation: the tiles are greedy (as every row) but the subset bits stay random (p = 0.5 per candidate),
 so its full-model numbers vary with the seed.

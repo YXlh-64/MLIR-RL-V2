@@ -1,10 +1,13 @@
-"""Training curves AND training time of rows blocks7 A, B, C, D, from their real logs only.
+"""Training curves AND training time of rows blocks7 A, B, C, D, E, E_rand, from their real logs only.
 
 Rows (config/fusion/blocks7_<row>.json):
   A  v5 agent                       prefuse off, all producers off
   B  fusion, producers[-1]          prefuse on,  all producers off
   C  fusion, all producers          prefuse on,  all producers on
   D  all producers, no prefuse      prefuse off, all producers on
+  E  learned producer subset       prefuse on,  learned_subset_tf = learned (added 2026-12-04)
+  E_rand  random producer subset   prefuse on,  learned_subset_tf = random  (added 2026-12-04)
+A row still training is plotted up to its last complete iteration.
 
 Sources, per row (nothing is estimated or filled in; a row without logs is skipped):
   speedups : /scratch/mh8826/fusion_runs/blocks7_<row>/logs/train/final_speedup
@@ -39,11 +42,13 @@ import matplotlib.pyplot as plt
 
 RUNS = "/scratch/mh8826/fusion_runs"
 JOBS = f"{RUNS}/blocks7_jobs.txt"
-ROWS = {  # row -> (label, color: categorical slots 1-4, fixed order; never reassigned)
+ROWS = {  # row -> (label, color: categorical slots 1-6, fixed order; never reassigned)
     "A": ("A: v5 agent", "#257de0"),
     "B": ("B: prefuse, producers[-1]", "#f47230"),
     "C": ("C: prefuse + all producers", "#00b894"),
     "D": ("D: all producers, no prefuse", "#f2a600"),
+    "E": ("E: prefuse + learned subset", "#8e44ad"),
+    "E_rand": ("E_rand: prefuse + random subset", "#e84393"),
 }
 EPISODES_PER_ITER = 64
 FINAL_ITER = 1200          # train.py: iterations 1..1199, then model_1200.pt

@@ -990,6 +990,19 @@ interactions, incl. tile_guard), 9 (linked rule), 10 (random mode in evaluation)
   a scratch folder, not to `fusion_runs/candidate_stats/`): runs; 385 TF-eligible ops, candidates 0: 54, 1: 302,
   2: 29, max 2; no linked pair. Not representative of the 30 models: the full job of COMMANDS.md §13 is still to run.
 
+### 2026-12-04 — rows E / E_rand: training curves so far, interim evaluation at model_850
+- E (19638357) and E_rand (19638358) running since 2026-12-03 14:53 (learned / random mode confirmed in the job logs).
+  At 16:42 on 12-04: 865 / 860 iterations, about 93 min per 50 iterations (A–D: 69–73), estimated end 2026-12-05 03:00–03:20.
+- `scripts/fusion_data/plot_blocks7_all.py`: rows E (purple) and E_rand (pink) added; nothing else changed.
+  Run on the logs so far: geomean training speedup, first 50 / it. 800–850 / last 50 / best 50-it. window:
+  E 0.22x / 1.40x / 1.51x / 1.87x; E_rand 0.22x / 1.17x / 1.13x / 1.77x
+  (same windows, A–D finished: A 1.04x at 800–850, B 1.20x, C 1.33x, D 1.21x).
+- TF use per iteration (tf_actions, avg): E 26.3 (it. 0–50), 0.7 (400–450), 0.5 (last 50); E_rand 27.4, 1.5, 4.4;
+  C 46.5, 0.4, 3.6.
+- Interim full-model evaluation of model_850 (E, E_rand): `STEP=850 bash scripts/fusion_data/eval_blocks7.sh E E_rand`,
+  in its own new eval folder, so the final model_1200 evaluation can still be added to
+  `eval_blocks7/20261202_0233` (that script refuses a row already present in a folder). Commands: COMMANDS.md §14.
+
 ## Progress and results as of 2026-12-03 — blocks7 rows A, B, C, D (facts only, no conclusions)
 
 ### Data
