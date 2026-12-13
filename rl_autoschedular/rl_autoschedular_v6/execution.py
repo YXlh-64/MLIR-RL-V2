@@ -16,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
+from contextlib import contextmanager
 from statistics import median
 import numpy as np
 from mlir._mlir_libs._mlir.ir import Module, MemRefType, IntegerType, F64Type, F32Type  # type: ignore
@@ -27,6 +29,9 @@ from mlir.ir import Context  # type: ignore
 from typing import TYPE_CHECKING, Optional, Protocol, overload
 from rl_autoschedular_v6.transforms import transform_bufferize_and_lower_v
 from rl_autoschedular_v6.utils.singleton import Singleton
+from scripts.utils.benchmark_cache import (CONTEXT_ENV, THREADS_ENV, cache_prefix,
+    guard_cache_file, validate_cache_data)
+from scripts.utils.benchmark_data import RESOURCE_PROTOCOL, positive_execution_threads
 
 if TYPE_CHECKING:
     from rl_autoschedular_v6.actions import Action
@@ -61,41 +66,167 @@ _EXEC_PASS_PIPELINE = """builtin.module(
         )"""
 
 
-def _exec_child_worker(code_str: str, result_dict: dict, pass_pipeline: str) -> None:
-    """Run the MLIR lowering + execution in the isolated child process."""
+def _persist_execution_result(path, result):
+    if path is None:
+        return
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + '.tmp')
+    with temporary.open('w') as output:
+        json.dump(result, output, allow_nan=False, indent=2)
+        output.flush()
+        os.fsync(output.fileno())
+    temporary.replace(path)
+
+
+class _ExecutionProgress:
+    """Flush before native calls so a signal leaves the last active phase."""
+    def __init__(self, result, path=None):
+        self.result, self.path = result, path
+        self.metadata = result.setdefault('execution_metadata', {})
+        self.metadata.setdefault('phase_timings_ns', {})
+        self.metadata.setdefault('completed_phases', [])
+
+    def flush(self):
+        _persist_execution_result(self.path, self.result)
+
+    @contextmanager
+    def stage(self, name):
+        self.metadata.update(active_phase=name, last_phase=name, phase_started_ns=time.perf_counter_ns())
+        self.flush()
+        started = time.perf_counter_ns()
+        try:
+            yield
+        except BaseException:
+            self.metadata['failed_phase'] = name
+            raise
+        else:
+            self.metadata['completed_phases'].append(name)
+            self.metadata['active_phase'] = None
+        finally:
+            self.metadata['phase_timings_ns'][name] = time.perf_counter_ns() - started
+            self.flush()
+
+
+@contextmanager
+def _execution_output(directory):
+    """Capture native fd output inside an already isolated in-process worker."""
+    directory = Path(directory)
+    saved = [os.dup(1), os.dup(2)]
     try:
+        sys.stdout.flush()
+        sys.stderr.flush()
+        ctypes.CDLL(None).fflush(None)
+        with (directory / 'stdout.log').open('wb') as stdout, (directory / 'stderr.log').open('wb') as stderr:
+            os.dup2(stdout.fileno(), 1)
+            os.dup2(stderr.fileno(), 2)
+            try:
+                yield
+            finally:
+                sys.stdout.flush()
+                sys.stderr.flush()
+                ctypes.CDLL(None).fflush(None)
+    finally:
+        for target, original in zip((1, 2), saved):
+            os.dup2(original, target)
+            os.close(original)
+
+
+def _exec_child_worker(code_str: str, result_dict: dict, pass_pipeline: str, *,
+                       execution_cpus=None, execution_threads=None, diagnostics_path=None,
+                       artifact_dir=None, input_specs=None, input_protocol=None, input_seed=42) -> None:
+    """Run the MLIR lowering + execution in the isolated child process."""
+    progress = _ExecutionProgress(result_dict, diagnostics_path)
+    metadata = progress.metadata
+    metadata.update(artifact_dir=str(artifact_dir) if artifact_dir is not None else None,
+        input_protocol=input_protocol, input_specs=input_specs, input_seed=input_seed,
+        timing_samples_ns=[], timing_note='invoke_1 may include lazy JIT materialization')
+    if artifact_dir is not None:
+        metadata.update(stdout_path=str(Path(artifact_dir) / 'stdout.log'),
+                        stderr_path=str(Path(artifact_dir) / 'stderr.log'))
+    progress.flush()
+    try:
+        if not metadata.get('native_output_unbuffered'):
+            with progress.stage('native_output_setup'):
+                from rl_autoschedular_v6.execution_worker import configure_native_output
+                metadata['native_output_unbuffered'] = configure_native_output()
+        if execution_cpus is not None or execution_threads is not None:
+            threads = positive_execution_threads(execution_threads)
+            cpus = list(execution_cpus or [])
+            if len(cpus) != threads or len(set(cpus)) != threads or any(
+                    isinstance(cpu, bool) or not isinstance(cpu, int) or cpu < 0 for cpu in cpus):
+                raise ValueError('JIT execution requires exactly execution_threads distinct CPU IDs')
+            # Imports can initialize Torch/libgomp and narrow the initial thread's
+            # mask. Set the LLVM budget separately, then restore the assigned slot
+            # in the actual JIT process immediately before LLVM initialization.
+            for key in ('KMP_AFFINITY', 'KMP_HW_SUBSET', 'GOMP_CPU_AFFINITY'):
+                os.environ.pop(key, None)
+            os.environ.update(OMP_NUM_THREADS=str(threads), OMP_THREAD_LIMIT=str(threads),
+                OMP_DYNAMIC='FALSE', OMP_PROC_BIND='close',
+                OMP_PLACES=','.join('{' + str(cpu) + '}' for cpu in cpus),
+                MKL_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
+            metadata.update(resource_protocol=RESOURCE_PROTOCOL, execution_threads=threads,
+                assigned_cpus=cpus, affinity_before_llvm=sorted(os.sched_getaffinity(0)),
+                environment={key: os.environ.get(key) for key in ('OMP_NUM_THREADS',
+                    'OMP_THREAD_LIMIT', 'OMP_PLACES', 'OMP_PROC_BIND', 'OMP_DYNAMIC',
+                    'MKL_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'NUMEXPR_NUM_THREADS')})
+            from scripts.utils.benchmark_backends import initialize_mlir_openmp
+            with progress.stage('llvm_openmp_initialization'):
+                metadata['openmp_placement'] = initialize_mlir_openmp(cpus, threads)
+                metadata['affinity_after_llvm_initialization'] = sorted(os.sched_getaffinity(0))
         with Context():
-            module = Module.parse(code_str)
-            transform_bufferize_and_lower_v(module)
-            pm = PassManager.parse(pass_pipeline, module.context)
-
-            inputs, outs_struct = Execution._create_params(module)
-            args = Execution._convert_to_args(inputs, outs_struct)
-
-            pm.run(module.operation)
-            execution_engine = ExecutionEngine(
-                module,
-                opt_level=3,
-                shared_libs=os.getenv("MLIR_SHARED_LIBS", "").split(","),
-            )
+            with progress.stage('parse'):
+                module = Module.parse(code_str)
+            with progress.stage('bufferization'):
+                transform_bufferize_and_lower_v(module)
+            with progress.stage('pass_pipeline_parse'):
+                pm = PassManager.parse(pass_pipeline, module.context)
+            with progress.stage('input_preparation'):
+                inputs, outs_struct = Execution._create_params(module, input_specs=input_specs,
+                                                               input_seed=input_seed)
+                args = Execution._convert_to_args(inputs, outs_struct)
+            with progress.stage('lowering'):
+                pm.run(module.operation)
+            with progress.stage('jit'):
+                execution_engine = ExecutionEngine(module, opt_level=3,
+                    shared_libs=os.getenv("MLIR_SHARED_LIBS", "").split(","))
 
             try:
                 times = []
-                for _ in range(2):
-                    execution_engine.invoke("main", *args)
-                    outs_struct.free_outputs()
-                    delta = outs_struct.delta
-                    if not _valid_timing(delta):
-                        raise ValueError(f"Expected positive finite execution timing, got {delta!r}")
-                    times.append(delta)
+                for sample in range(1, 3):
+                    if input_protocol is not None:
+                        with progress.stage(f'input_reset_{sample}'):
+                            from scripts.utils.benchmark_inputs import fill_input
+                            if input_specs is None or len(input_specs) != len(inputs):
+                                raise ValueError('Explicit input protocol requires one original plan per argument')
+                            for index, (array, spec) in enumerate(zip(inputs, input_specs)):
+                                fill_input(array, spec, seed=input_seed, case=0, index=index)
+                    with progress.stage(f'invoke_{sample}'):
+                        execution_engine.invoke("main", *args)
+                        delta = outs_struct.delta
+                        if not _valid_timing(delta):
+                            raise ValueError(f"Expected positive finite execution timing, got {delta!r}")
+                        times.append(delta)
+                        metadata['timing_samples_ns'].append(delta)
+                    with progress.stage(f'cleanup_{sample}'):
+                        outs_struct.free_outputs()
             finally:
-                outs_struct.free_outputs()
+                with progress.stage('final_cleanup'):
+                    outs_struct.free_outputs()
 
             result_dict['delta'] = median(times)
             result_dict['success'] = True
     except Exception as e:
         result_dict['success'] = False
         result_dict['error'] = str(e)
+        traceback.print_exc()
+    finally:
+        from scripts.utils.benchmark_runtime import thread_affinities
+        try:
+            metadata['thread_cpu_affinity'] = thread_affinities()
+        except OSError as error:
+            metadata['thread_affinity_error'] = str(error)
+        progress.flush()
 
 
 def _valid_timing(delta) -> bool:
@@ -125,11 +256,23 @@ def _run_execution_process(command: list[str], result_path: Path, timeout_s: flo
     process = None
     timed_out = False
     failure = None
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+    result_path = Path(result_path)
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    stdout_path, stderr_path = result_path.parent / 'stdout.log', result_path.parent / 'stderr.log'
+    env = dict(os.environ, PYTHONUNBUFFERED='1', CUDA_VISIBLE_DEVICES='')
+    if '--execution-request-path' in command:
+        request = json.loads(Path(command[command.index('--execution-request-path') + 1]).read_text())
+        if request.get('execution_threads') is not None:
+            threads = positive_execution_threads(request['execution_threads'])
+            for key in ('OMP_PLACES', 'KMP_AFFINITY', 'KMP_HW_SUBSET', 'GOMP_CPU_AFFINITY'):
+                env.pop(key, None)
+            env.update(OMP_NUM_THREADS='1', OMP_THREAD_LIMIT=str(threads), OMP_PROC_BIND='false',
+                OMP_DYNAMIC='FALSE', MKL_NUM_THREADS='1', OPENBLAS_NUM_THREADS='1', NUMEXPR_NUM_THREADS='1')
+    with stdout_path.open('w+b') as stdout, stderr_path.open('w+b') as stderr:
         try:
             process = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
-                close_fds=True, start_new_session=True,
+                close_fds=True, start_new_session=True, env=env,
             )
             try:
                 process.wait(timeout=max(0.001, timeout_s - (time.monotonic() - started)))
@@ -150,9 +293,20 @@ def _run_execution_process(command: list[str], result_path: Path, timeout_s: flo
                     failure = 'Execution worker did not exit after SIGKILL'
 
         elapsed = time.monotonic() - started
-        stderr.seek(0, os.SEEK_END)
-        stderr.seek(max(0, stderr.tell() - 8192))
-        diagnostic = stderr.read().decode('utf-8', errors='replace').strip()
+        tails = {}
+        for name, stream in (('stdout', stdout), ('stderr', stderr)):
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - 8192))
+            tails[name] = stream.read().decode('utf-8', errors='replace').strip()
+        try:
+            saved = json.loads(result_path.read_text())
+        except (OSError, ValueError):
+            saved = {}
+        metadata = saved.get('execution_metadata', {}) if isinstance(saved, dict) else {}
+        if not isinstance(metadata, dict):
+            metadata = {}
+        active_phase = metadata.get('active_phase') or metadata.get('failed_phase') or metadata.get('last_phase')
+        result = (-1, False, None)
         status = f"elapsed {elapsed:.3f}s"
         if process is not None:
             status += f", exit code {process.returncode}"
@@ -164,14 +318,29 @@ def _run_execution_process(command: list[str], result_path: Path, timeout_s: flo
             failure = f"Execution worker failed ({status})"
         else:
             try:
-                result = _execution_result(json.loads(Path(result_path).read_text()))
+                result = _execution_result(json.loads(result_path.read_text()))
             except (OSError, ValueError) as error:
                 result = (-1, False, f"Missing or invalid execution result: {error}")
-            if result[1]:
-                return result
-            failure = f"{result[2]} ({status})"
-        if diagnostic:
-            failure += f"; stderr: {diagnostic}"
+            if not result[1]:
+                failure = f"{result[2]} ({status})"
+        process_status = 'measured' if result[1] else 'error'
+        if timed_out:
+            process_status = 'timeout'
+        elif process is not None and process.returncode is not None and process.returncode < 0:
+            process_status = 'crash'
+        _persist_execution_result(result_path.parent / 'supervisor.json', dict(
+            status=process_status,
+            process_exitcode=process.returncode if process is not None else None,
+            elapsed_seconds=elapsed, timeout_seconds=timeout_s, active_phase=active_phase,
+            stdout_path=str(stdout_path), stderr_path=str(stderr_path),
+            stdout_tail=tails['stdout'], stderr_tail=tails['stderr'], error=failure))
+        if result[1]:
+            return result
+        if active_phase:
+            failure += f'; last execution phase: {active_phase}'
+        for name in ('stdout', 'stderr'):
+            if tails[name]:
+                failure += f'; {name}: {tails[name]}'
         return -1, False, failure
 
 
@@ -236,7 +405,9 @@ class Execution(metaclass=Singleton):
         """
         ...
 
-    def __init__(self, exec_data_file: Optional[str] = None, main_exec_data: Optional[dict[str, dict[str, int]]] = None, *, in_process: bool = False):
+    def __init__(self, exec_data_file: Optional[str] = None, main_exec_data: Optional[dict[str, dict[str, int]]] = None, *, in_process: bool = False,
+                 execution_cpus=None, execution_threads=None, execution_artifact_dir=None,
+                 execution_timeout_seconds=None, input_specs=None, input_protocol=None, input_seed=42):
         """Initialize a new instance
 
         Args:
@@ -244,6 +415,12 @@ class Execution(metaclass=Singleton):
             main_exec_data: External exec data that was read at the beginning of training
             in_process: Run JIT directly only inside an already isolated benchmark worker.
                 The caller must bound and supervise that worker's complete lifetime.
+            execution_cpus: Exact disjoint physical-core slot assigned by admission.
+            execution_threads: Benchmark LLVM team budget, separate from policy Torch threads.
+            execution_artifact_dir: Optional durable parent for per-invocation logs/progress.
+            execution_timeout_seconds: Optional fresh-child limit; None keeps legacy environment defaults.
+            input_specs: Argument roles/initializers derived from the original benchmark.
+            input_protocol: Explicit shared initializer protocol; None preserves legacy zeros.
         """
         if exec_data_file is None:
             raise Exception("No existing instance of class Execution has been found")
@@ -251,6 +428,54 @@ class Execution(metaclass=Singleton):
         self.exec_data_file = exec_data_file
         self.main_exec_data = main_exec_data
         self.in_process = in_process
+        self.execution_artifact_dir = Path(execution_artifact_dir) if execution_artifact_dir is not None else None
+        self.execution_count = 0
+        try:
+            self.execution_timeout_seconds = (positive_execution_threads(execution_timeout_seconds)
+                                               if execution_timeout_seconds is not None else None)
+        except ValueError as error:
+            raise ValueError('execution_timeout_seconds must be a positive integer') from error
+        if isinstance(input_seed, bool) or not isinstance(input_seed, int) or input_seed < 0:
+            raise ValueError('input_seed must be a nonnegative integer')
+        if input_protocol is not None:
+            from scripts.utils.benchmark_inputs import INPUT_PROTOCOL
+            if input_protocol != INPUT_PROTOCOL:
+                raise ValueError('Unsupported benchmark input protocol')
+        elif input_specs is not None:
+            raise ValueError('Explicit input_specs require an input_protocol')
+        self.input_specs = input_specs
+        self.input_protocol = input_protocol
+        self.input_seed = input_seed
+        self._active_input_specs = input_specs
+        configured_threads = execution_threads if execution_threads is not None else os.getenv(THREADS_ENV)
+        self.execution_threads = (positive_execution_threads(int(configured_threads))
+                                  if isinstance(configured_threads, str) else
+                                  positive_execution_threads(configured_threads)
+                                  if configured_threads is not None else None)
+        self.execution_cpus = list(execution_cpus) if execution_cpus is not None else None
+        if self.execution_cpus is not None and (self.execution_threads is None or
+                len(self.execution_cpus) != self.execution_threads or
+                len(set(self.execution_cpus)) != self.execution_threads):
+            raise ValueError('Execution CPU slot must match execution_threads')
+        self.cache_context = json.loads(os.environ[CONTEXT_ENV]) if os.getenv(CONTEXT_ENV) else None
+        self.cache_key_prefix = cache_prefix(self.cache_context) if self.cache_context else ''
+        if self.cache_context:
+            if self.execution_threads != self.cache_context['execution_threads']:
+                raise ValueError('Execution thread budget differs from cache context')
+            if (self.input_protocol is not None or 'input_protocol' in self.cache_context
+                    or self.cache_context.get('schema') == 2) and self.input_protocol != self.cache_context.get('input_protocol'):
+                raise ValueError('Execution input protocol differs from cache context')
+            if (self.input_protocol is not None or 'input_seed' in self.cache_context
+                    or self.cache_context.get('schema') == 2) and self.input_seed != self.cache_context.get('input_seed'):
+                raise ValueError('Execution input seed differs from cache context')
+            if exec_data_file:
+                guard_cache_file(exec_data_file, self.cache_context)
+            if main_exec_data is not None:
+                validate_cache_data(main_exec_data, self.cache_context, 'external execution cache')
+        # An explicit multithread baseline can run without a timing cache context;
+        # it must never interpret historical action-only keys as measured timings.
+        self.cache_disabled = self.execution_threads is not None and self.execution_threads > 1 and not self.cache_context
+        self.last_execution_metadata = {}
         self.cache: Optional[dict[str, dict[str, int]]] = None  # in-memory snapshot, None = read file per lookup
 
     def refresh_cache(self):
@@ -258,7 +483,11 @@ class Execution(metaclass=Singleton):
         try:
             with open(self.exec_data_file, "r") as file:
                 self.cache = json.load(file)
+            if self.cache_context:
+                validate_cache_data(self.cache, self.cache_context, self.exec_data_file)
         except Exception:
+            if self.cache_context:
+                raise
             self.cache = None
 
     def execute_code(self, module: Module, bench_name: str, seq: list[list['Action']], root_exec_time: Optional[int] = None) -> tuple[int, bool, bool, Optional[str]]:
@@ -281,6 +510,11 @@ class Execution(metaclass=Singleton):
         cache_exec_time = self.__check_execution_cache(bench_name, code_cache_key)
         if cache_exec_time is not None:
             return cache_exec_time, True, False, None
+        if self.input_protocol is not None and self.input_specs is None:
+            from scripts.utils.benchmark_inputs import analyze_inputs
+            self._active_input_specs = analyze_inputs(str(module), benchmark_name=bench_name)
+        else:
+            self._active_input_specs = self.input_specs
 
         # Dynamic timeout based on original execution time, hard-capped so a
         # pathological compile can never hang a worker forever. The cap is
@@ -299,6 +533,8 @@ class Execution(metaclass=Singleton):
                 max_timeout,
                 max(min_timeout, compile_floor, int((root_exec_time / 1e9) * 5)),
             )
+        if self.execution_timeout_seconds is not None:
+            timeout_s = self.execution_timeout_seconds
 
         real_exec_time, success, error_msg = self.__execute_bufferized_code_wrapper(module, timeout_s)
         return real_exec_time, success, True, error_msg
@@ -311,9 +547,15 @@ class Execution(metaclass=Singleton):
         """
         if not self.exec_data_file:
             raise Exception("Execution data file not provided")
+        if self.cache_disabled:
+            raise ValueError('Multithread timing caches require a validated execution resource context')
+        if self.cache_context:
+            validate_cache_data(new_data, self.cache_context, 'new execution timings')
 
         with open(self.exec_data_file, "r") as file:
             data: dict[str, dict[str, int]] = json.load(file)
+        if self.cache_context:
+            validate_cache_data(data, self.cache_context, self.exec_data_file)
 
         for bench_name, bench_data in new_data.items():
             if bench_name not in data:
@@ -344,32 +586,68 @@ class Execution(metaclass=Singleton):
             # TODO: There might be edge cases where part of a seq is invalid `env.py:301`
             ops_codes.append(''.join(map(str, op_seq)))
 
-        return '|'.join(ops_codes)
+        return getattr(self, 'cache_key_prefix', '') + '|'.join(ops_codes)
 
     def __execute_bufferized_code_wrapper(self, module: Module, timeout_s: int):
         """Execute through the benchmark ABI; preserve primary failures unchanged."""
         code_str = str(module)
         if self.in_process:
-            result = {}
-            _exec_child_worker(code_str, result, _EXEC_PASS_PIPELINE)
-            return _execution_result(result)
+            with self.__execution_directory() as directory:
+                result = dict(execution_metadata=dict(artifact_dir=str(directory)))
+                (directory / 'input.mlir').write_text(code_str)
+                with _execution_output(directory):
+                    _exec_child_worker(code_str, result, _EXEC_PASS_PIPELINE,
+                        execution_cpus=self.execution_cpus, execution_threads=self.execution_threads,
+                        diagnostics_path=directory / 'result.json', artifact_dir=directory,
+                        input_specs=self._active_input_specs, input_protocol=self.input_protocol,
+                        input_seed=self.input_seed)
+                self.last_execution_metadata = result.get('execution_metadata', {})
+                return _execution_result(result)
         return self.__execute_bufferized_code_isolated(code_str, timeout_s)
+
+    @contextmanager
+    def __execution_directory(self):
+        if self.execution_artifact_dir is None:
+            with tempfile.TemporaryDirectory(prefix='v6_execution_') as temporary:
+                yield Path(temporary)
+            return
+        self.execution_artifact_dir.mkdir(parents=True, exist_ok=True)
+        while True:
+            self.execution_count += 1
+            directory = self.execution_artifact_dir / f'execution_{self.execution_count:06d}'
+            try:
+                directory.mkdir()
+                break
+            except FileExistsError:
+                continue  # Preserve a previous attempt, including incomplete diagnostics.
+        yield directory
 
     def __execute_bufferized_code_isolated(self, code_str: str, timeout_s: int) -> tuple[int, bool, Optional[str]]:
         """Lowers and runs MLIR in a fresh Python interpreter, never a forked manager."""
-        with tempfile.TemporaryDirectory(prefix='v6_execution_') as tmp:
-            directory = Path(tmp)
+        with self.__execution_directory() as directory:
             code_path = directory / 'input.mlir'
             pipeline_path = directory / 'pipeline.txt'
             result_path = directory / 'result.json'
+            request_path = directory / 'execution_request.json'
             code_path.write_text(code_str)
             pipeline_path.write_text(_EXEC_PASS_PIPELINE)
+            request_path.write_text(json.dumps(dict(execution_cpus=self.execution_cpus,
+                execution_threads=self.execution_threads, diagnostics_path=str(result_path),
+                artifact_dir=str(directory), input_specs=self._active_input_specs,
+                input_protocol=self.input_protocol, input_seed=self.input_seed)))
             command = [
-                sys.executable, '-m', 'rl_autoschedular_v6.execution_worker',
+                sys.executable, '-u', str(Path(__file__).with_name('execution_worker.py')),
                 '--code-path', str(code_path), '--pipeline-path', str(pipeline_path),
                 '--result-path', str(result_path),
+                '--execution-request-path', str(request_path),
             ]
-            return _run_execution_process(command, result_path, timeout_s)
+            result = _run_execution_process(command, result_path, timeout_s)
+            if result_path.exists():
+                try:
+                    self.last_execution_metadata = json.loads(result_path.read_text()).get('execution_metadata', {})
+                except (OSError, ValueError):
+                    self.last_execution_metadata = {}
+            return result
 
     def __check_execution_cache(self, bench_name: str, cache_key: str) -> Optional[int]:
         """Check the execution cache for the given operation state.
@@ -381,6 +659,8 @@ class Execution(metaclass=Singleton):
         Returns:
             the execution time in nanoseconds if the operation is found in the cache, otherwise None.
         """
+        if self.cache_disabled:
+            return None
         # Start by checking the main execution data
         if self.main_exec_data and bench_name in self.main_exec_data and cache_key in self.main_exec_data[bench_name]:
             return self.main_exec_data[bench_name][cache_key]
@@ -397,6 +677,8 @@ class Execution(metaclass=Singleton):
 
         with open(self.exec_data_file, "r") as file:
             data: dict[str, dict[str, int]] = json.load(file)
+        if self.cache_context:
+            validate_cache_data(data, self.cache_context, self.exec_data_file)
 
         if bench_name in data and cache_key in data[bench_name]:
             return data[bench_name][cache_key]
@@ -405,7 +687,7 @@ class Execution(metaclass=Singleton):
         return None
 
     @staticmethod
-    def _create_params(module: Module) -> tuple[list[np.ndarray], OutputsStructure]:
+    def _create_params(module: Module, input_specs=None, input_seed=42) -> tuple[list[np.ndarray], OutputsStructure]:
         """Creates the input and output parameters for the given MLIR module.
 
         Args:
@@ -439,9 +721,14 @@ class Execution(metaclass=Singleton):
 
         # Create input params
         inputs: list[np.ndarray] = []
-        for input_type in main_func.type.inputs:
+        if input_specs is not None and len(input_specs) != len(main_func.type.inputs):
+            raise ValueError('Input plan argument count differs from the lowered benchmark ABI')
+        for index, input_type in enumerate(main_func.type.inputs):
             assert isinstance(input_type, MemRefType), f'unexpected input type {input_type}'
             in_arr = np.zeros(input_type.shape, dtype=__get_dtype(input_type))
+            if input_specs is not None:
+                from scripts.utils.benchmark_inputs import fill_input
+                fill_input(in_arr, input_specs[index], seed=input_seed, case=0, index=index)
             inputs.append(in_arr)
 
         # Create results arg
@@ -472,15 +759,21 @@ class Execution(metaclass=Singleton):
                 return res
 
             def free_outputs(self):
+                # Results can borrow an input or share an owned allocation.
+                # Match the comparison runner's ownership rule before resetting
+                # the original inputs for the next timing invocation.
+                borrowed = [(array.ctypes.data, array.ctypes.data + max(1, array.nbytes))
+                            for array in inputs]
+                seen = set()
                 for field_name, mem_desc_T in out_fields:
                     memref_descriptor: ctypes.Structure = getattr(self, field_name)
                     allocated_ptr: Optional[ctypes.c_longlong] = getattr(memref_descriptor, 'allocated', None)
 
-                    if allocated_ptr:
-                        address = ctypes.cast(allocated_ptr, ctypes.c_void_p)
-                        if address.value:
-                            Execution.free_pointer(address)
-                            setattr(self, field_name, mem_desc_T())
+                    address = ctypes.cast(allocated_ptr, ctypes.c_void_p).value if allocated_ptr else None
+                    if address and address not in seen and not any(lo <= address < hi for lo, hi in borrowed):
+                        Execution.free_pointer(ctypes.c_void_p(address))
+                        seen.add(address)
+                    setattr(self, field_name, mem_desc_T())
 
         outputs_structure = _OutputsStructure()
         for i, (field_name, field_type) in enumerate(out_fields):

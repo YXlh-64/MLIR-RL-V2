@@ -1,3 +1,38 @@
+## Default V6 workflow
+
+V6 defaults to **1,200 fresh training iterations** on single-operation benchmarks
+and multi-operation blocks, with **12 physical cores/OpenMP threads per benchmark**.
+The canonical configuration is [config/v6/v6_training.json](config/v6/v6_training.json);
+generated data, baselines, checkpoints and diagnostics live under `results/v6_training/`.
+Training requests one A100 on `condo` with QoS `c2`, the `jubail&80g` constraint,
+96 physical CPU cores, 256 GiB and up to four days. The policy trains on CUDA;
+compiled benchmarks remain on CPUs, admitting at most eight 12-core workers
+subject to memory limits. Preparation, execution checks and baselines remain
+CPU-only compute jobs. GPU-host CPUs must match baseline/check fingerprints.
+
+Run the stages manually in order, waiting and inspecting each result before
+submitting the next:
+
+```bash
+mkdir -p logs
+sbatch scripts/data/prepare_v6.sh
+sbatch scripts/utils/check_execution.sh
+sbatch scripts/baseline/measure_baselines.sh
+sbatch scripts/train/train.sh
+sbatch scripts/eval/eval.sh
+```
+
+See [the V6 training and evaluation guide](docs/pipeline/V6_TRAINING.md) for
+environment activation, resource checks, baseline coverage, status/log commands,
+cache isolation, existing-checkpoint evaluation and inference-only schedules.
+These commands have been prepared without running tests, scripts or jobs;
+runtime correctness and multicore behavior still require manual verification.
+Historical configurations and checkpoints are preserved for compatible evaluation.
+The current policy architecture, PPO settings, actions and rewards are unchanged.
+V6 requires CUDA by default; an intentional CPU policy run uses `--cpu` together
+with CPU Slurm overrides described in the guide. Actual GPU placement is recorded
+at runtime in `train/agent/training_device.json` and has not been validated here.
+
 ## Getting Started
 This is an example of how you may give instructions on setting up your project locally.
 To get a local copy up and running follow these simple example steps.
@@ -105,7 +140,7 @@ The following list describes every required setting in a configuration file.
 
 Additional fields for versioned agents:
 - `implementation (str)`: Autoscheduler package to run (for example `rl_autoschedular`, `rl_autoschedular_v1`, `rl_autoschedular_v2`, `rl_autoschedular_v4_5`).
-- `results_dir (str)`: Root directory for all experiment outputs (e.g., `results/experiment3`).
+- `results_dir (str)`: Directory for policy outputs (the default prepared V6 profile uses `results/v6_training/train/agent`).
 - `hardware_auto_detect (bool)`: If true, hardware features are auto-detected from the current machine (recommended for single-HPC training/eval).
 - `hardware_l1_kb`, `hardware_l2_kb`, `hardware_l3_kb`, `hardware_physical_cores`, `hardware_logical_cores`, `hardware_simd_width`, `hardware_clock_mhz`: Optional manual overrides for advanced cross-hardware experiments. For single-machine runs, leave these unset to avoid host/override mismatch.
 - `reward_shaping_enabled (bool)`: Enables dense intermediate reward shaping for shaped-reward agents.

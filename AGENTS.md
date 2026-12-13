@@ -1,189 +1,251 @@
-# MLIR-RL — Agent Quick-Start
+# MLIR-RL-V2 — Coding Guidelines
 
-RL auto-scheduler for MLIR loop nests. Python 3.11+, Slurm HPC, Conda env at `~/envs/mlir`.
+Guidance for agents modifying the RL policy, learning algorithms and MLIR
+autoscheduler implementation. Python 3.11+, LLVM/MLIR 19, Slurm HPC.
+The user's Conda environment is named **`mlir`**. Run commands from
+`/scratch/ab13817/Code/MLIR-RL-V2` unless a script explicitly requires otherwise.
 
-## Setup (interactive use only)
+## Environment
 
 ```bash
-source ~/envs/mlir/bin/activate
-set -a && source .env && set +a
-export CONFIG_FILE_PATH=config/v5/v5_mlir_rl_v1_paper.json   # adjust per task
+cd /scratch/ab13817/Code/MLIR-RL-V2
+conda activate mlir
+set -a
+source .env
+set +a
+export PYTHONPATH="$PWD:$PWD/rl_autoschedular${PYTHONPATH:+:$PYTHONPATH}"
+# Select the configuration BEFORE constructing configuration singletons:
+export CONFIG_FILE_PATH=config/v5/v5_single_node.json
 ```
 
-Slurm scripts (`train.sh`, `eval.sh`) handle `.env` and conda internally.
+- Actual environment prefix: `/home/ab13817/.conda/envs/mlir`.
+- If Conda is not initialized in the shell, first run
+  `source "$(conda info --base)/etc/profile.d/conda.sh"`.
+- `.env` supplies `CONDA_ENV`, `LLVM_BUILD_PATH`, `MLIR_SHARED_LIBS`, and the
+  AstDumper/PreVec/Vectorizer paths. `CONDA_ENV` is an environment directory.
+- `.env` contains Bash parameter expansions. Source it through Bash when setting
+  up subprocess environments; do not assume python-dotenv expands all its syntax.
+- Main `scripts/train/train.sh` and `scripts/eval/eval.sh` source `.env`, activate
+  the configured Conda prefix and add repository/agent paths. Other launchers may
+  retain older paths: inspect them before use.
+- Local compiler: `llvm-project/build`; helpers: `tools/*/build/bin/`. Copied
+  build caches retain old paths; configure a fresh build directory for rebuilding.
 
-## Hard Rules
+## Data and workspace protection
 
-- **NEVER delete files without explicit permission.**
-- **`data/` is the irreplaceable, untracked dataset** (`data/` is gitignored via `*`, so nothing under it is recoverable from git or GitHub). **Never** `git clean`, `rm -rf data/`, or include `data/` in any cleanup sweep — even when asked to "clean up".
-- **"Cleanup <branch>" means `origin/<branch>` (the remote), not the local working tree.** When asked to clean a branch, operate on the remote's tracked content; never remove untracked local files (dataset, results, logs) as part of it. If scope is ambiguous, ask.
-- **NEVER cancel the interactive Slurm session** — it runs the CLI coding tool.
-- **Never mix imports between packages** — each `rl_autoschedular_vN` is fully standalone.
-- `utils.config.Config` is a singleton — reads `CONFIG_FILE_PATH` at first import.
-- Load `.env` BEFORE any config imports in custom scripts.
-- Verify code with `python -m py_compile <file>` — no pytest suite.
-- `json_file` / `eval_json_file` auto-derive from `results_dir` + implementation when empty.
+- **Never delete files without explicit permission.** Preserve unrelated edits.
+- **`data/` contains irreplaceable local datasets.** Benchmark payloads are ignored;
+  do not assume Git/GitHub can recover them. Never run `git clean`, remove `data/`,
+  or include it in cleanup sweeps. Change dataset contents only when requested.
+- Preserve checkpoints, training outputs and generated artifacts. Use distinct
+  output directories when changing model architecture or training behavior.
+- **Never cancel the interactive Slurm allocation** hosting the editor/agent.
+- “Cleanup <branch>” refers to tracked content on `origin/<branch>`, not local
+  untracked files. Clarify ambiguous destructive cleanup requests.
+- LLVM, native build output, datasets, local `.env`, weights and most result
+  artifacts are excluded by ignore rules. Inspect the relevant `.gitignore`
+  before adding files; do not force-add large generated directories.
 
-## Behavioral Guidelines
+## Code map and imports
 
-**Communication:** Keep answers short, concise, and straight to the point. Lead with the conclusion or decision; details on request. Minimize technical depth unless the user asks for it or the task requires it.
+| Location | Responsibility |
+| --- | --- |
+| `rl_autoschedular/rl_autoschedular_v5/` | V5 policy, environment, transformations, execution and distributed rollout collection |
+| `rl_autoschedular/rl_autoschedular_v5_no_transformer/` | Separate V5 LSTM ablation |
+| Other `rl_autoschedular/rl_autoschedular_*` directories | Historical agents and paper/ablation implementations |
+| `scripts/train/train.py`, `scripts/eval/eval.py` | General training/evaluation entry points, selected through configuration |
+| `utils/implementation.py` | Implementation selection/imports and legacy artifact-path helpers |
+| Root `utils/` | Utilities used by shared scripts |
+| Each agent's `utils/` | That package's own config, logger, dispatch and binding helpers |
+| `data_utils/` | Model conversion, extraction, synthetic generation and postprocessing |
+| `tools/{ast_dumper,pre_vec,vectorizer}/` | Tracked C++ helper source and CMake files; local builds are ignored |
+| `dashboard/`, `scripts/plots/` | Result visualization and report generation |
 
-**Think before coding:** State assumptions. If multiple interpretations exist, present them. If something is unclear, stop and ask.
+V5's key files are `model.py` (`HiearchyModel`, spelling in code), `ppo.py`,
+`env.py`, `state.py`, `observation.py`, `trajectory.py`, `benchmarks.py`,
+`actions/`, `transforms.py`, `execution.py`, `distributed.py` and `full_model.py`.
+The repository suffix “V2” does not select the older `rl_autoschedular_v2` agent.
 
-**Simplicity first:** Minimum code that solves the problem. No speculative features, no abstractions for single-use code. If 200 lines could be 50, rewrite.
+- Keep agent versions standalone: **do not introduce cross-version imports**.
+- Root utilities and package-local utilities are distinct implementations.
+  Inspect the actual import before changing configuration, logging or parallelism.
+- Config singletons load `CONFIG_FILE_PATH` on first construction. Some imports
+  construct them indirectly, so load the environment/config before agent imports.
+- `utils/implementation.py` resolves an `AUTOSCHEDULER_IMPL` environment override
+  before configured implementation values. Shell wrappers can set that override.
+- Do not assume empty `json_file`/`eval_json_file` fields are automatically derived:
+  V5's Config reads fields as supplied, and `Benchmarks` opens the selected path.
+  Current configs explicitly supply baseline JSONs; legacy path helpers are separate.
+- V5 benchmarks execute on CPU, but its package `device` selects CUDA when
+  available for PyTorch. Benchmark CPU placement and policy device are separate.
+- At the end of each coding iteration, make sure to report which files were created/modified and what they are used for
+- Make sure to always keep the repository clean, consistent and delete any code files generated for achieveing an intermediary task
 
-**Ponytail (always-on when writing code):** The ponytail plugin (`/ponytail`, version 4.9.0, installed via `hermes plugins install DietrichGebert/ponytail --enable`) is the enforcement of "lazy senior dev" minimalism. When writing or reviewing code, follow its ruleset: reach for the simplest existing primitive (native `<input type="date">`, an existing util, the standard library) before adding a dependency or a wrapper component; delete dead code; prefer the 1-line fix. Levels: `/ponytail lite|full|ultra|off`. Use `/ponytail-review`, `/ponytail-audit`, `/ponytail-debt`, `/ponytail-gain`, `/ponytail-help` for reviews/metrics.
-
-**rtk (always-on when running commands):** Route output-heavy shell commands through the RTK token-optimizing proxy — `rtk git status`, `rtk ls`, `rtk tree`, `rtk err <cmd>`, `rtk json < file`, `rtk test` — to compress command output before it enters context. Binary: `~/.local/bin/rtk` (v0.44.2). `rtk proxy <cmd>` runs the raw unfiltered command when output looks wrong; `rtk gain` shows token savings. See `.agents/rules/rtk.md`. Note: `read_file` / `search_files` remain the primary file-reading tools.
-
-**Surgical changes:** Touch only what you must. Match existing style. Don't refactor things that aren't broken. Every changed line should trace to the user's request.
-
-**Goal-driven:** Define success criteria. For multi-step tasks, state a brief plan with verification per step. Loop until verified.
-
----
-
-## Datasets
-
-| Dataset | Files | Purpose |
-|---------|-------|---------|
-| `ops_and_blocks/` | ~8,093 | Primary training/eval (`train/` + `eval/` splits, single-op + multi-op blocks) |
-| `mlir_rl_v1_paper/` | ~1,357 | Paper reproduction, flat (1,250 train + 22 eval incl. 3 full `model_*` files) |
-| `full_models/` | ~70 | Source ONNX/MLIR models before extraction (~29GB) |
-
-Naming rule: `data/<X>` ↔ `results/<X>_results`. Details: `data/README.md`.
-
-Pipeline: `raw model → MLIR → extract blocks → baseline timing → JSON split`. Key scripts: `data_utils/orchestrate.py`, `data_utils/extract/extract_blocks.py`, `scripts/baseline/get_base.py`, `scripts/data/split_json.py`.
-
-**MLIR file requirements:** `{tag = "operation_NNN"}` on linalg ops, `@nanoTime()` wrapper, weights as function args, `@main` returning `(tensor, i64)`.
-
-**Full-model exception:** the 3 `model_*` files in `mlir_rl_v1_paper/` use raw entries (`@main`/`@resnet50`/`@vgg16`, tensor-only return; ResNet/VGG weights elided). `rl_autoschedular_v5/full_model.py` adapts them to the timed ABI in memory at load — never edit the files.
-
-## Packages
-
-All under `rl_autoschedular/`. Each is fully standalone (no cross-package imports).
-
-| Package | Encoder | HW | Shaped Reward | Notes |
-|---------|---------|-----|:---:|-------|
-| `v0` | LSTM | ❌ | ❌ | Baseline |
-| `v4_5` | Transformer | ✅ | ✅ | Integrated + robust isolation |
-| `v4_9` | Transformer | ✅ | ❌ | Entropy collapse fix |
-| `paper` | LSTM | ❌ | ❌ | Paper artifact |
-| `paper_transformer` | Transformer | ❌ | ❌ | Paper ablation |
-| `v5` | Transformer | ❌ | ❌ | V5 platform: CPU-only (no GPUOccupier), no eval-in-training; base for V5.1/V5.2/V5.3 |
-| `v5_no_transformer` | LSTM | ❌ | ❌ | V5 ablation: LSTM encoder, paper dataset |
-
-V4.6/V4.7/V4.8 use `v4_5` with different configs. V1–V4 are legacy. Ablations: `v45_no_hw`, `v45_no_shaped_reward`, `v45_no_transformer`.
-
-Paper packages: `interchange_mode="pointers"`, no HW features, no shaped reward, process-isolated. `paper` uses `LSTMEmbedding`, `paper_transformer` uses `TransformerEmbedding` (self-attention, CLS pooling).
-
-## Commands
+## Training and evaluation
 
 ```bash
-# Train
-sbatch scripts/train/train.sh config/<dataset>/train/<config>.json
-sbatch scripts/train/train.sh <config> --resume results/...   # resume (explicit path to the experiment dir)
-FORCE_NEW=1 sbatch scripts/train/train.sh <config>                   # fresh
-
-# Train (V5+ unified config: one JSON drives train AND eval)
+# Always pass an existing config; wrapper no-argument defaults reference legacy paths.
 sbatch scripts/train/train.sh config/v5/v5_single_node.json
-
-# Eval
-sbatch --cpus-per-task=12 --mem=16G scripts/eval/eval.sh <eval_config> --checkpoint 500
-sbatch scripts/eval/eval.sh config/v5/v5_single_node.json --checkpoint 500   # unified config (64c/100G defaults)
-python scripts/eval/submit_eval.py paper_transformer_small 7300 10200 100 --time 3-00:00:00
-python scripts/eval/sync_progress.py
-
-# Reporting
-python scripts/utils/fast_report.py -d ops_and_blocks               # unified (0.1s)
-python scripts/utils/report_training.py -v v4_6 v4_7 v4_8            # training progress
-python scripts/utils/report_eval.py --best                          # best per agent
-
-# Experiments registry
-# Every experiment must be registered in `experiments.json` (repo root) BEFORE launch:
-#   {"name": ..., "config": ..., "results_dir": ..., "mode": ..., "seed": ..., "state": "pending", "description": ...}
-# `report-progress` (fast_report.py) reads it to know what to report and auto-updates
-# each entry's `state` (pending → running → done/failed/stopped) on every call.
-# Example: `sbatch scripts/train/train.sh config/v5/v5_single_node.json` → registered as v5_single_node.
+sbatch scripts/train/train.sh config/v5/v5_single_node.json --resume results/path/to/agent
+sbatch scripts/eval/eval.sh config/v5/v5_single_node.json --checkpoint 500
 ```
 
-`eval.sh` auto-discovers the latest checkpoints from `results_dir/models/`.
+Submit from the repository root: wrappers use `SLURM_SUBMIT_DIR`, and Slurm log
+paths are relative `logs/`. Inspect resources before submission. Current training
+wrapper defaults are 8 CPUs/8G; evaluation defaults are 64 CPUs/16G, both on the
+`compute` partition with the `bergamo` constraint. Override for the workload and
+allocation rather than assuming these defaults fit every compiler/model.
 
-## Key Gotchas
+- Register training/evaluation runs in root `experiments.json` before launch.
+  Inspect existing entries for the schema.
+- Ensure configured datasets, baseline timing JSONs and checkpoint architecture
+  match. `config/v5/v5_mlir_rl_v1_paper.json` sets `dask_node_count=16`; it is not
+  a lightweight single-node default. Use an appropriate single-node/smoke config.
+- Evaluation uses `results_dir/models/` unless `EVAL_DIR` overrides it;
+  `--checkpoint` restricts the iteration. Read the Python entry point for selection.
+- Resume uses an explicit experiment directory. `FORCE_NEW=1` bypasses fresh-run
+  protection and can overwrite outputs; use it only for an intentional fresh run.
+- File loggers use a flat configured `results_dir`, with `models/`, `logs/` and
+  metadata such as `tags` (a file). Evaluation/reporting add `eval/` and `csvs/`.
+  Historical docs may still show `run_N/` or other older layouts.
 
-**Entropy collapse:** Shaped reward + Transformer → policy collapses to zero entropy. Fix: disable shaped reward (V4.9) or `entropy_coef ≥ 0.05`.
+## Parallelism, execution and failures
 
-**Failed benchmarks:** Timeout → `speedup = 0.0`. Excluded from speedup means. RL reward = flat `-20.0` penalty.
+- Root `utils/dask_manager.py` has `ENABLED=False`. V5's package-local manager is
+  conditional: `DASK_NODES` overrides config `dask_node_count`, and
+  `DASK_TRAINING_ONLY=1` disables it. The general training entry point selects
+  distributed trajectory collection when that package manager is enabled.
+- Without Dask, V5's dispatch uses a `ThreadPoolExecutor` with
+  `SLURM_CPUS_PER_TASK` workers (default 1). Match resources to the chosen mode;
+  a distributed driver allocation and a single-node rollout allocation differ.
+- Binding isolation is also package-specific: V5's module-level `ENABLED`
+  defaults to false and is controlled by `ENABLE_BINDINGS_PROCESS`; root
+  `utils/bindings_process.py` currently defaults to true. There is no universal
+  `BindingsProcess.ENABLED` class setting. Do not enable V5 fork-based binding
+  calls casually; native MLIR state and multiprocessing can interact badly.
+- In V5 `env.py`, transformation failure receives `-5`, execution failure `-20`,
+  and successful terminal reward is `log10(old_time/new_time)`. Failed execution
+  can produce speedup `1.0` in this environment. Other evaluation/reporting paths
+  can represent failures differently: inspect status/error fields and never
+  interpret a fallback number as evidence of a valid measured speedup.
+- Shaped-reward/entropy-collapse guidance belongs to the selected historical
+  agent/config; do not apply one universal reward formula to all packages.
 
-**Reward shaping:** Must be ≤10% of terminal reward. Correct: `scale=0.05, clip=0.1, vectorization_bonus=0.0`.
+## Datasets and input semantics
 
-**`BindingsProcess.ENABLED` must stay `False`** — fork corrupts MLIR C++ state.
+Dataset roots are `data/ops_and_blocks/`, `data/mlir_rl_v1_paper/` and
+`data/full_models/`. See `data/README.md` for provenance and structure. Counts
+and contents can change; inspect inventories/configs rather than assuming old
+counts or split-directory layouts.
 
-**DaskManager disabled** — `ThreadPoolExecutor` fallback uses `SLURM_CPUS_PER_TASK` workers. Set `--cpus-per-task` to match the node (128 on Jubail, 64-128 on C2 GPU nodes). See [V5 Training Acceleration](docs/design/done/v5_training_acceleration.md).
+Data flow: model → MLIR → extracted operations/blocks → baseline timing →
+train/eval splits. Entry points include `data_utils/convert_model.py`,
+`data_utils/extract_from_model.py`, `data_utils/cli.py`,
+`data_utils/extract/extract_blocks.py`, `scripts/baseline/get_base.py` and
+`scripts/data/split_json.py`.
 
-**Lustre:** `/scratch` has 500K file soft limit. Check `lfs quota -u $USER /scratch` before large eval batches.
+Agents expect tagged linalg operations. The standard execution ABI uses `@main`
+returning `(tensor output(s), i64 timing delta)` with a `@nanoTime()` wrapper.
+V5's `full_model.py` adapts eligible raw tensor entries in memory. Its historical
+elided-resource materialization substitutes values; that does not establish
+numerical equivalence. Correctness checks must retain actual constants and
+record unsupported inputs instead of treating substituted weights as real data.
 
-## Results Layout
+## Changing policies and learning algorithms
 
-Flat, v4.9-style (no `run_N` nesting):
+Start by identifying the target agent package, its configuration and the desired
+behavioral change. Trace the training path through the actual imports before
+editing. Preserve other agent versions unless the request explicitly covers them.
 
-```
-results/<experiment>_agent/
-├── csvs/        checkpoint_speedups.csv, best_checkpoint_speedups.csv,
-│                best_checkpoint_benchmark_family_results.csv, best_checkpoint_operation_type_results.csv
-├── models/      model_50.pt (every 50 iters)
-├── eval/        checkpoint_100.json ({bench: exec_time_ns})
-├── logs/        exec_data.json, train/, train_ppo/, eval/
-└── tags/
-```
+| Change | Inspect together |
+| --- | --- |
+| Encoder, policy or value architecture | `model.py`, `observation.py`, config fields and checkpoint loading |
+| Observation/state representation | `state.py`, `observation.py`, feature extraction and model input dimensions |
+| Action choices or parameterization | `actions/`, action masks, policy heads, `env.py` and `transforms.py` |
+| Reward or objective | `env.py`, `trajectory.py`, `ppo.py` and metric definitions |
+| Rollout collection or learning paradigm | `ppo.py`, `trajectory.py`, `distributed.py` and training entry points |
+| Compiler transformations | Action application, `transforms.py`, `execution.py` and program correctness |
 
-## HPC Hardware
+### Preserve learning and interface contracts
 
-Training runs on **Jubail standard nodes** (`compute` partition, 128 CPU cores, 480GB RAM, no GPU).
-GPU + CPU jobs run on **C2 QOS** (`nvidia` partition, A100/H100/H200 + 128 CPU cores on same node).
-See [HPC Hardware](docs/hpc/HPC_HARDWARE.md) and [C2 Guide](docs/hpc/Guide%20to%20Using%20C2%20Machines.md).
+- Keep tensor shapes, dtypes, devices, batch dimensions and action indices
+  consistent across observation construction, sampling, storage and updates.
+- Apply the same action legality rules during sampling and loss evaluation.
+  Check masks and parameter bounds when changing action heads or available actions.
+- Distinguish true episode termination from rollout truncation when computing
+  returns and bootstrapped values. Preserve operation-to-operation transitions
+  within a benchmark; they are not automatically episode boundaries.
+- When retaining PPO, keep behavior-policy log probabilities, importance ratios,
+  clipping, entropy, advantage estimation and value targets consistent. Avoid
+  retaining autograd graphs in stored rollout data or using stale policy data
+  without an explicit algorithmic reason.
+- When introducing another learning paradigm, define its data requirements,
+  objective, update schedule and evaluation behavior explicitly. Update the
+  collector, trajectory storage, optimizer and configuration together instead
+  of assuming the existing PPO assumptions still apply.
+- Keep training exploration and evaluation action selection explicit. Evaluate
+  with gradients disabled and the intended model mode; deterministic evaluation
+  should not inherit training dropout or exploration accidentally.
+- Preserve failure handling through reward, rollout storage and reporting.
+  A compiler error or timeout must not silently become a successful transition.
+- For distributed collection, check policy-weight synchronization, worker seeds,
+  returned tensor devices and aggregation semantics. A change in worker count
+  should not silently redefine loss scaling or the effective batch size.
 
-## Key Docs
+### Configuration and compatibility
 
-**Pipeline:** [Training & Eval](docs/pipeline/TRAINING_AND_EVALUATION.md) · [Training Manual](docs/pipeline/TRAINING_MANUAL.md) · [Pipeline](docs/pipeline/PIPELINE.md)
-**Results:** [Eval Tracker](docs/results/eval_progress.md)
-**Design:** [Versions](docs/design/VERSIONS.md) · [CONFIG](docs/design/CONFIG.md)
-**Investigations:** [Entropy Collapse](docs/investigations/ENTROPY_COLLAPSE_INVESTIGATION.md) · [Paper Eval Pipeline](docs/paper/EVAL_PIPELINE_ANALYSIS.md) · [Train Failures](docs/archive/TRAIN_FAILURES_2026_06_24.md)
-**HPC:** [Hardware](docs/hpc/HPC_HARDWARE.md) · [C2 Guide](docs/hpc/Guide%20to%20Using%20C2%20Machines.md)
+- Put tunable architecture/learning settings in the selected package's config
+  and relevant JSON profiles. Validate values and provide deliberate defaults.
+- Document changes to observation dimensions, action spaces and model parameter
+  names that make existing checkpoints incompatible. Keep strict loading unless
+  implementing an explicit, checked migration; do not hide incompatible weights.
+- Resume semantics include optimizer state and iteration counters as well as
+  model weights. State clearly when a new algorithm requires a fresh run.
+- Seed relevant random generators for reproducible comparisons. Preserve the
+  dataset split and baseline definition when assessing a learning change.
+- Keep compiler correctness separate from learning performance: transformed code
+  must compute the intended outputs before its timing is used as a valid reward.
 
-### Design Docs
+## Editing and verification
 
-`docs/design/done/` — completed features. `docs/design/todo/` — planned features (V5 generation: V5 platform → V5.1 parallel training → V5.2 full-model eval → V5.3 action space):
-- [V5 Training Acceleration](docs/design/done/v5_training_acceleration.md) — V5 platform: CPU-only accelerated pipeline (12→64c, unified config, GPUOccupier removed)
-- [V5.2 Full-Model Evaluation](docs/design/done/v5_2_full_model_eval.md) — block-trained policy → full `.mlir` eval (all 18 models supported)
-- [V5.1 Parallel Training](docs/design/todo/v5_1_parallel_training.md) — distributed PPO: driver + 16 Dask workers, one shared brain, 64 benches/iter (4 per node); compared vs single-node
-- [V5.3 Expanded Action Space](docs/design/todo/v5_3_expanded_action_space.md) — padding, unrolling, packing, LICM, fusion
-- [V5 Future Ideas](docs/design/todo/v5_future_ideas.md) — living list of experiments/variations (pipelining, bench_count scaling, async PPO, ...)
-- [HPO Plan](docs/design/todo/HPO_PLAN.md) — hyperparameter tuning (parallel track, not a version)
+Keep changes small and tied to the request. Prefer existing helpers and standard
+library primitives; avoid new dependencies or abstractions without a concrete need.
+Report what changed, what was verified and any remaining limitation concisely.
 
-New feature design → `docs/design/todo/<feature>.md`. Move to `done/` when implemented.
+- Python edits: `python -m py_compile <changed_files>`.
+- Shell edits: `bash -n <changed_scripts>`.
+- Distributed/helper changes: inspect `tests/test_v5_parallel.py` and run relevant
+  `unittest` checks (`python -m unittest discover -s tests -p 'test_v5_parallel.py' -v`).
+  Environment-dependent tests can skip; report skips/failures accurately.
+- Policy/learning changes: use a small rollout and update to check valid actions,
+  finite losses/gradients, expected tensor shapes and parameter updates. Check
+  save/load compatibility when architecture or optimizer state changes.
+- Transformation changes: check output equivalence and compilation on a small
+  relevant workload. Use suitable compute resources for native compilation.
+- Run focused verification first. Launch long training only when required for
+  the requested task; a smoke check does not establish policy improvement.
+- Documentation edits: check paths, commands and `git diff --check`; expensive
+  compiler/profiling runs are unnecessary solely to validate prose.
+- Do not claim a test/build/benchmark passed without checking its actual output.
 
----
+Local guidance currently available under `.agents/skills/` covers
+`systematic-debugging`, `test-driven-development` and
+`verification_before_completion_skill.md`. Inspect applicable instructions when
+using them. Do not assume older `/graphify`, `/ponytail`, feature-pipeline plugins,
+RTK binaries or skill folders are installed. Use available tools; bound search
+output and exclude LLVM/build/result trees when searching project source.
 
-## Custom AI Skills
+## Documentation
 
-Skills are stored in `.agents/skills/`. All skills can call other skills (e.g. `/graphify`) at any point.
+- **User preference:** Always save geometric mean results in a `.md` file containing only the speedup in x and any details necessary in a readable format
 
-### Feature Pipeline (3 Phases)
+- [Training and evaluation](docs/pipeline/TRAINING_AND_EVALUATION.md)
+- [Training manual](docs/pipeline/TRAINING_MANUAL.md)
+- [Agent versions](docs/design/VERSIONS.md)
+- [Configuration design](docs/design/CONFIG.md)
+- [HPC hardware](docs/hpc/HPC_HARDWARE.md)
+- [Dataset guide](data/README.md)
 
-```
-Phase 1: feature-brainstorm    →  docs/design/todo/<feature>-brainstorm.md
-Phase 2: feature-architect     →  docs/design/todo/<feature>.md
-Phase 3: feature-develop       →  implementation + move doc to docs/design/done/
-```
-
-- **`feature-brainstorm`** (Phase 1): Interview the user. Adaptive — broad if they have nothing, structuring if they have a concept. Uses `graphify query` to explore codebase. Outputs a brainstorm doc.
-- **`feature-architect`** (Phase 2): Read brainstorm doc, investigate deeper via `graphify query`, resolve open questions, produce design doc with task breakdown. MLIR-RL conventions: package isolation, config singleton, Slurm resources, `py_compile`.
-- **`feature-develop`** (Phase 3): Read design doc, implement tasks in order, verify with `py_compile` + smoke test + `--resume`, check Lustre quota, move doc to `done/`.
-
-### Utility Skills
-
-- **`/report-progress`**: Active Slurm jobs, training, evals, Lustre quota in one call (`scripts/utils/fast_report.py`).
-- **`/commit-push-pr`**: Conventional git helper with branch safety check.
-- **`/graphify`**: Query `graphify-out/graph.json` for codebase/architecture questions. Use before reading files.
-- **`plot-experimentation-results`**: Generate line evolution charts and comparison plots from training/eval results.
-- **`research-paper-writing`**: Scientific writing assistant for the MLIR-RL paper — structure, prose, figures, and LaTeX.
+Treat historical READMEs and `docs/design/{done,todo}/` as context; confirm current
+implementation in code. In particular, distributed V5 code exists even though
+its design document remains under `todo/`.

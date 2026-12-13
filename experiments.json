@@ -1,6 +1,408 @@
 {
   "experiments": [
     {
+      "name": "nd_extract_validation_20261207",
+      "mode": "targeted_diagnostic",
+      "config": "experiments/nd_extract_validation/cases.json",
+      "results_dir": "results/nd_extract_validation_prepare_20261207",
+      "checkpoint": "checkpoints/model_1000.pt",
+      "script": "experiments/nd_extract_validation/submit.sh",
+      "state": "completed",
+      "slurm_jobs": [
+        19727660,
+        19727815,
+        19727775
+      ],
+      "report": "experiments/nd_extract_validation_analysis.md",
+      "benchmark_threads": [
+        1,
+        12
+      ],
+      "cpus_per_task": 12,
+      "host_memory": "64G",
+      "notes": "Four Conv2D cases and six regression cases only. Isolated ND-extract override; production code and checkpoints unchanged; no retraining."
+    },
+    {
+      "name": "v6_training",
+      "config": "config/v6/v6_training.json",
+      "results_dir": "results/v6_training/train/agent",
+      "dataset": "config/v6/v6_training_benchmarks.csv",
+      "mode": "training",
+      "seed": 42,
+      "state": "training_completed_evaluations_active",
+      "execution_backend": "dask",
+      "slurm_partition": "compute",
+      "slurm_qos": "medium",
+      "slurm_constraint": "jubail",
+      "policy_device": "cpu",
+      "cpus_per_task": 4,
+      "host_memory": "32G",
+      "benchmark_threads": 12,
+      "iterations": 1200,
+      "selection_note": "Run membership comes solely from config/v6/v6_training_benchmarks.csv, preserving the established split with the two expensive training rows omitted. No case-specific exclusions are implemented in code or configuration. Previous inactive run folders are retained in results/v6_previous_runs_20261206.tar.gz after cleanup; the general memory estimator is unchanged.",
+      "expected_split_counts": {
+        "train": {
+          "single_operations": 2149,
+          "multi_operation_blocks": 5474,
+          "total": 7623
+        },
+        "eval": {
+          "single_operations": 453,
+          "multi_operation_blocks": 1369,
+          "total": 1822
+        }
+      },
+      "benchmark_workers": {
+        "jobs": 4,
+        "cpus_per_job": 24,
+        "memory_per_job": "160G",
+        "partition": "compute",
+        "qos": "medium",
+        "constraint": "jubail",
+        "gpus": 0,
+        "minimum_ready": 1
+      },
+      "description": "CPU continuation from checkpoint753/optimizer, starting754 when manually submitted. Request four24CPU/160GiB Dask jobs but start once at least one worker validates. Validate additional workers only between64-benchmark rollouts; each native benchmark retains12physicalcores/OpenMPthreads and disjoint slots. Driver4CPUs/32GiB. Native code and stored timings are preserved through an audited scheduling/reporting-only compatibility adoption. Old jobs were cancelled at user request; no replacement training/evaluation/sanity jobs have been submitted.",
+      "last_failed_training_job": "19768814",
+      "recovery_receipt": "results/v6_training/dask_jobqueue_compatibility.json",
+      "sanity_status": "verified",
+      "pool_configuration_receipt": "results/v6_training/two_worker_pool_change.json",
+      "current_job_startup_timeout_seconds": 21600,
+      "configured_startup_timeout_seconds": 21600,
+      "startup_timeout_receipt": "results/v6_training/startup_timeout_six_hours.json",
+      "slurm_jobs": {
+        "training": "19814184",
+        "artifact_archive": "19815400",
+        "evaluation": "19815401",
+        "full_models": "19815405"
+      },
+      "resume_from": "/scratch/ab13817/Code/MLIR-RL-V2/results/v6_training/train/agent",
+      "resume_checkpoint": "/scratch/ab13817/Code/MLIR-RL-V2/results/v6_training/train/agent/models/model_753.pt",
+      "resume_start_iteration": 754,
+      "cpu_resume_receipt": "results/v6_training/cpu_resume.json",
+      "previous_attempts": [
+        {
+          "job": "19750346",
+          "policy_device": "cuda",
+          "state": "cancelled_by_gpu_underutilization_monitor",
+          "last_completed_iteration": 70,
+          "last_saved_iteration": 50,
+          "archive": "results/v6_training/train/agent/attempt_gpu_19750346"
+        },
+        {
+          "job": "19756428",
+          "policy_device": "cpu",
+          "state": "failed_worker_presence_check",
+          "last_completed_iteration": 107,
+          "last_saved_iteration": 107,
+          "dependent_jobs": {
+            "evaluation": "19757027",
+            "full_models": "19757028"
+          },
+          "sanity_job": "19750345",
+          "recovery_receipt": "results/v6_training/scheduler_identity_recovery/receipt.json"
+        },
+        {
+          "job": "19768814",
+          "policy_device": "cpu",
+          "state": "failed_file_count_quota",
+          "last_completed_iteration": 753,
+          "last_saved_iteration": 753,
+          "dependent_jobs": {
+            "evaluation": "19768815",
+            "full_models": "19768816"
+          },
+          "sanity_job": "19768813"
+        },
+        {
+          "job": "19812061",
+          "policy_device": "cpu",
+          "state": "cancelled_by_user_for_elastic_startup",
+          "last_completed_iteration": 753,
+          "last_saved_iteration": 753,
+          "worker_jobs": [
+            "19812162",
+            "19812163",
+            "19812164",
+            "19812165"
+          ],
+          "dependent_jobs": {
+            "artifact_archive": "19812067",
+            "evaluation": "19812072",
+            "full_models": "19812073"
+          },
+          "sanity_job": "19812059"
+        }
+      ],
+      "requested_gpus": 0,
+      "launcher": "scripts/train/train_cpu.sh",
+      "prepared_config": "results/v6_training/train/config.json",
+      "transport_recovery_receipt": "results/v6_training/scheduler_identity_recovery/receipt.json",
+      "four_worker_recovery_receipt": "results/v6_training/four_worker_pool_change.json",
+      "elastic_pool_recovery_receipt": "results/v6_training/elastic_pool_recovery/receipt.json",
+      "current_training_job": "19814184",
+      "full_model_evaluation_start_request": {
+        "job_id": "19815405",
+        "checkpoint": "results/v6_training/train/agent/models/model_1200.pt",
+        "threads": 12,
+        "memory_gib": 384,
+        "full_programs": 21,
+        "known_missing_weight_exports": 8,
+        "largest_estimated_memory_gib": 310.65,
+        "previous_dependency": "afterok:19815401",
+        "requested_action": "remove_heldout_dependency_to_allow_full_model_evaluation",
+        "reason": "User explicitly requested starting full models with checkpoint1200",
+        "static_preflight": "passed: checkpoint present,21originalfullprograms;384GiB allocation exceeds310.65GiB estimate",
+        "dependency_removed": true,
+        "state": "eligible_pending_allocation"
+      },
+      "learning_curve": {
+        "figure": "plots/v6_learning curves.png",
+        "data": "plots/v6_learning curves.csv",
+        "provenance": "plots/v6_learning curves.json",
+        "script": "scripts/plots/plot_learning_curve.py",
+        "metric": "rollout/return_mean",
+        "iterations": 1200,
+        "smoothing_window": 25,
+        "history": "Verified GPU1\u201350 +CPU51\u20131200 checkpoint lineage; abandonedGPU51\u201370 omitted"
+      }
+    },
+    {
+      "name": "experiment_01_model_1000_all_backends",
+      "config": "config/v6/checkpoints_model_1000.json",
+      "results_dir": "experiments/01_performance_diagnosis/results/model_1000_all_backends/single_operations",
+      "dataset": "experiments/01_performance_diagnosis/sampled_benchmarks.csv",
+      "mode": "execution_profiling",
+      "seed": 2026,
+      "state": "pending",
+      "slurm_partition": "compute",
+      "slurm_constraint": "bergamo",
+      "cpus_per_task": 8,
+      "host_memory": "16G",
+      "benchmark_threads": 8,
+      "measurement_workers": 1,
+      "methods": [
+        "mlir_baseline",
+        "mlir_rl",
+        "torch_eager",
+        "torch_inductor",
+        "tensorflow_xla"
+      ],
+      "description": "Prepared Experiment 01 five-backend execution comparison on the frozen 24 single-operation samples, using only checkpoints/model_1000.pt and the V6 current-feature config. Eight CPU threads, sequential workers, three trials and correctness cases, five warmups and five timed calls. Original profiling runner; convolution fallbacks retained and identified in Markdown. Separate output preserves the completed two-backend campaign. Job not submitted."
+    },
+    {
+      "name": "experiment_01_model_1000_single_operations",
+      "config": "config/v6/checkpoints_model_1000.json",
+      "results_dir": "experiments/01_performance_diagnosis/results/model_1000_single_operations",
+      "dataset": "experiments/01_performance_diagnosis/sampled_benchmarks.csv",
+      "mode": "checkpoint_evaluation",
+      "seed": 2026,
+      "state": "pending",
+      "slurm_partition": "compute",
+      "slurm_constraint": "bergamo",
+      "cpus_per_task": 8,
+      "host_memory": "16G",
+      "benchmark_threads": 1,
+      "measurement_workers": 1,
+      "description": "Experiment 01 rerun prepared for checkpoints/model_1000.pt only, using the V6 current-feature config on the frozen 24 single-operation samples. Checked original-MLIR versus greedy RL timings; three correctness cases, five warmups, five timed calls and three trials. Fresh output preserves previous campaigns. Reports include geometric means in Markdown. Launcher updated; job not submitted."
+    },
+    {
+      "name": "matmul_v6_library_oracles",
+      "config": "experiments/02_matmul_study/oracle.sbatch",
+      "results_dir": "experiments/02_matmul_study/results/oracles/model_1000",
+      "dataset": "experiments/02_matmul_study/results/eval/manifest.json",
+      "mode": "paired_library_oracles",
+      "seed": 2026,
+      "state": "completed_with_validation_failures",
+      "slurm_partition": "compute",
+      "slurm_qos": "c2",
+      "slurm_constraint": "bergamo",
+      "cpus_per_task": 32,
+      "benchmark_threads": 1,
+      "measurement_workers": 1,
+      "description": "BLIS 2.1 primary and OpenBLAS secondary on exactly the 20 valid held-out model_1000 MatMuls. Reuse evaluated fixtures and frozen scheduled IR; remeasure original MLIR, RL, and libraries on one pinned CPU with common paired baselines, three trials, three correctness cases, five warmups/five timed calls. Preserve all previous evaluation artifacts.",
+      "launch_method": "standalone sbatch",
+      "host_memory": "16G",
+      "attempted_slurm_steps": [
+        "19609008.0 (dependency build completed; launcher cleanup stalled, stop requested)",
+        "19609008.1 (oracle task never started; stop requested)"
+      ],
+      "validation_results": "experiments/02_matmul_study/results/oracle_validation/correctness.json",
+      "slurm_job_id": 19610023,
+      "slurm_exclude": "bn013",
+      "log": "experiments/02_matmul_study/logs/oracle_19610023.out",
+      "slurm_nodelist": "bn011",
+      "validation_passed_library_checks": 38,
+      "validation_total_library_checks": 40,
+      "numerical_validation_note": "vgg16_matmul_0: BLIS exceeds fixed allclose tolerance vs higher-precision reference; OpenBLAS passes reference but exceeds fixed tolerance vs original MLIR. Preserve strict failure, no waiver or invented speedup.",
+      "slurm_state": "FAILED",
+      "slurm_exit_code": "1:0",
+      "elapsed": "00:12:04",
+      "processed_benchmarks": 20,
+      "common_valid_benchmarks": 19,
+      "failed_benchmarks": [
+        "vgg16_matmul_0.mlir"
+      ],
+      "geometric_speedups": {
+        "rl": 20.99706770552042,
+        "blis": 28.46683462745105,
+        "openblas": 19.035050467916378
+      },
+      "csv": "experiments/02_matmul_study/results/oracles/model_1000/oracle_speedups.csv",
+      "measured_workers": 240
+    },
+    {
+      "name": "matmul_v6_training",
+      "config": "experiments/02_matmul_study/results/train/config.json",
+      "results_dir": "experiments/02_matmul_study/results/train/agent",
+      "dataset": "experiments/02_matmul_study/matmul_benchmarks.csv",
+      "mode": "single_node_gpu",
+      "seed": 42,
+      "state": "completed",
+      "slurm_partition": "condo",
+      "slurm_constraint": "80g",
+      "slurm_gres": "gpu:a100:1",
+      "description": "Resume from completed iteration 991 after the file-quota failure. Finish the unchanged 1000-iteration V6 policy using 32 CPUs, 128G host RAM and an A100 80 GB GPU on the original cn263 node to match baseline CPU hardware. Compact SCHEDULE.md and schedules.json record latest training choices; existing artifacts and checkpoints are preserved.",
+      "previous_slurm_job_id": 19594527,
+      "last_completed_iteration": 1000,
+      "last_saved_iteration": 1000,
+      "resume_checkpoint": "experiments/02_matmul_study/results/train/agent/models/model_991.pt",
+      "slurm_nodelist": "cn263",
+      "schedule_report": "experiments/02_matmul_study/results/train/agent/SCHEDULE.md",
+      "slurm_job_id": 19598345,
+      "final_checkpoint": "experiments/02_matmul_study/results/train/agent/models/model_1000.pt",
+      "final_checkpoint_sha256": "dda370616dc07414de569b13a6a9c8cc5424ba21be42fb63a569361ea9b97fce",
+      "training_complete": true,
+      "allocation_note": "Slurm confirms training batch 19598345 completed successfully with exit code 0:0. Checkpoint 1000 is retained; no further training is scheduled."
+    },
+    {
+      "name": "matmul_v6_held_out_evaluation",
+      "config": "experiments/02_matmul_study/results/train/config.json",
+      "results_dir": "experiments/02_matmul_study/results/evaluation/model_1000",
+      "dataset": "experiments/02_matmul_study/matmul_benchmarks.csv",
+      "mode": "held_out_evaluation",
+      "seed": 2026,
+      "state": "completed",
+      "slurm_partition": "compute",
+      "slurm_constraint": "bergamo",
+      "slurm_cpus_per_task": 4,
+      "slurm_mem": "16G",
+      "description": "Evaluate model_1000 after successful resumed training, on the 20 predefined held-out rows. CPU-only checked evaluation with one thread/worker, three correctness cases, five warmups, five timed calls and three trials. Reports geometric speedups, failure coverage and SCHEDULE.md with chosen actions, application outcomes and IR links. No BLIS/OpenBLAS comparison.",
+      "schedule_report": "experiments/02_matmul_study/results/evaluation/model_1000/evaluation/SCHEDULE.md",
+      "slurm_job_id": 19602827,
+      "previous_slurm_job_id": 19602194,
+      "submission_note": "User requested cancellation of pending job 19602194 (32 CPUs/128G). Replacement job 19602827 requests 4 CPUs/16G on Bergamo, with no GPU or training dependency, and evaluates checkpoint 1000. Shell syntax, Slurm test-only validation and the 16-GiB admission dry run passed; all 20 rows fit. Measurement protocol and existing artifacts are preserved.",
+      "job_history": [
+        {
+          "slurm_job_id": 19598346,
+          "state": "failed",
+          "reason": "Saved Bergamo baseline metadata rejected on Jubail hardware before model evaluation."
+        },
+        {
+          "slurm_job_id": 19602194,
+          "state": "cancelled",
+          "reason": "Pending 32-CPU/128G Bergamo evaluation cancelled at the user's request to reduce resources."
+        }
+      ],
+      "valid_benchmarks": 20,
+      "slurm_exit_code": "0:0"
+    },
+    {
+      "name": "v6_current_features_jubail",
+      "config": "results/single_operations_v6_current_features_jubail/config.json",
+      "results_dir": "results/single_operations_v6_current_features_jubail/agent",
+      "dataset": "all_single_operations_inventory",
+      "mode": "single_node",
+      "seed": 42,
+      "state": "pending",
+      "slurm_constraint": "jubail",
+      "slurm_job_id": 19581255,
+      "replaces_slurm_job_id": 19577617,
+      "description": "Independent fresh 1000-iteration V6 current-feature run on all 2602 single-operation inventory rows. Submitted as job 19581255; Jubail baseline and training share a 64-CPU/128GB allocation. Separate output preserves the Bergamo model_250 and its baselines; no checkpoint is copied into this run."
+    },
+    {
+      "name": "v5_1200_vs_v6_current_features_jubail_1000_sample24",
+      "config": "config/v6/checkpoints_v5_1200_v6_current_features_jubail_1000.json",
+      "results_dir": "results/v5_1200_vs_v6_current_features_jubail_1000_sample24",
+      "dataset": "experiments/01_performance_diagnosis/sampled_benchmarks.csv",
+      "mode": "checkpoint_comparison",
+      "seed": 2026,
+      "state": "pending",
+      "slurm_constraint": "jubail",
+      "slurm_job_id": 19581256,
+      "slurm_dependency": "afterok:19581255",
+      "replaces_slurm_job_id": 19577620,
+      "description": "V5 model_1200 versus the independent Jubail V6 model_1000 on the frozen 24-operation sample. Submitted as job 19581256 afterok:19581255. Fresh comparison output; shared seeded inputs, correctness checks, five warmups, five timed calls, three trials and paired speedup plots."
+    },
+    {
+      "name": "v6_current_features_independent_tiling",
+      "config": "results/single_operations_v6_current_features/config.json",
+      "results_dir": "results/single_operations_v6_current_features/agent",
+      "dataset": "all_single_operations_inventory",
+      "mode": "single_node",
+      "seed": 42,
+      "state": "stopped",
+      "slurm_constraint": "bergamo",
+      "interactive_job_id": 19577362,
+      "last_completed_iteration": 263,
+      "last_saved_iteration": 250,
+      "description": "Preserved Bergamo foreground run using AMD EPYC 9754 baselines. Completed iteration 263 and stopped during collection 264 when interactive allocation 19577362 ended. Latest persisted model_250 resumes at 251 on matching Bergamo hardware; target remains 1000. Independent Jubail rerun uses a separate directory."
+    },
+    {
+      "name": "v5_1200_vs_v6_current_features_1000_sample24",
+      "config": "config/v6/checkpoints_v5_1200_v6_current_features_1000.json",
+      "results_dir": "results/v5_1200_vs_v6_current_features_1000_sample24",
+      "dataset": "experiments/01_performance_diagnosis/sampled_benchmarks.csv",
+      "mode": "checkpoint_comparison",
+      "seed": 2026,
+      "state": "stopped",
+      "slurm_constraint": "jubail",
+      "slurm_job_id": 19577620,
+      "slurm_dependency": "afterok:19577617",
+      "description": "Obsolete evaluation job 19577620 was cancelled when its failed dependency 19577617 was replaced. Failed training had rejected Bergamo baseline hardware on Jubail. Replacement Jubail evaluation has a separate checkpoint manifest and output directory. This original manifest remains available for the preserved Bergamo run after it reaches model_1000."
+    },
+    {
+      "name": "v5_1200_vs_v6_500_sample24",
+      "config": "config/v6/checkpoints_v5_1200_v6_500.json",
+      "results_dir": "results/v5_1200_vs_v6_500_sample24",
+      "dataset": "experiments/01_performance_diagnosis/sampled_benchmarks.csv",
+      "mode": "checkpoint_comparison",
+      "seed": 2026,
+      "state": "pending",
+      "description": "Bounded in-sample comparison: 24 distinct single operations, four per type, V5 model_1200 versus V6 model_500. Shared seeded inputs, one execution thread and one worker, three correctness cases, five warmups, five timed calls and three trials. Prepared workflow only; no evaluation launched. Report geometric means on common valid benchmarks per operation type and plot both checkpoints."
+    },
+    {
+      "name": "v6_single_operations_isolated_execution",
+      "config": "results/single_operations_v6_isolated/config.json",
+      "results_dir": "results/single_operations_v6_isolated/agent",
+      "dataset": "all_single_operations_inventory",
+      "mode": "single_node",
+      "seed": 42,
+      "state": "pending",
+      "description": "Repaired execution profile: fresh bounded benchmark interpreters, 64 CPUs/128GB with memory admission, all 2602 inventory rows and 500 PPO collection/update rounds. Prepared only; baseline and training require explicit launch. Existing current_ar run and artifacts are preserved."
+    },
+    {
+      "name": "v6_current_features_autoregressive",
+      "config": "results/single_operations_v6_current_ar/config.json",
+      "results_dir": "results/single_operations_v6_current_ar/agent",
+      "dataset": "all_single_operations_inventory",
+      "mode": "single_node",
+      "seed": 42,
+      "state": "running",
+      "description": "User-launched V6 current-feature/autoregressive run using legacy fork-based execution. Runtime investigation found pipe inheritance stalls and unreliable timeout classification; repaired execution requires a separate baseline/profile and relaunch. Existing run and outputs preserved."
+    },
+    {
+      "name": "v6_all_single_operations_initial",
+      "config": "results/single_operations_v6/config.json",
+      "results_dir": "results/single_operations_v6/agent",
+      "dataset": "all_single_operations_inventory",
+      "mode": "single_node",
+      "seed": 42,
+      "state": "pending",
+      "description": "Initial V5-copy profile prepared only; no training checkpoint produced. Superseded by v6_current_features_autoregressive. Artifacts preserved.",
+      "archived": true
+    },
+    {
       "name": "experiment_01_sampled_categories",
       "config": "config/v5/v5_mlir_rl_v1_paper.json",
       "results_dir": "experiments/01_performance_diagnosis/results",
@@ -64,8 +466,8 @@
     },
     {
       "name": "performance_diagnosis_single_operations",
-      "config": "config/v5/v5_mlir_rl_v1_paper.json",
-      "results_dir": "/scratch/ab13817/Code/MLIR-RL-V2/experiments/01_performance_diagnosis/results/execution/single_operations",
+      "config": "config/v6/v6_current_features.json",
+      "results_dir": "/scratch/ab13817/Code/MLIR-RL-V2/experiments/01_performance_diagnosis/results/model_1000_all_backends/single_operations",
       "mode": "execution_profiling",
       "seed": 2026,
       "state": "done",
@@ -133,6 +535,192 @@
       "seed": 2026,
       "state": "running",
       "description": "Verify TensorFlow CPU 2.21.0 and actual XLA compilation in the mlir Conda environment, then representative execution workers against saved reference outputs."
+    },
+    {
+      "name": "03_action_space_optimality",
+      "mode": "existing_policy_search",
+      "implementation": "rl_autoschedular_v5",
+      "config": "experiments/03_action_space_optimality/config.json",
+      "results_dir": "experiments/03_action_space_optimality/results",
+      "checkpoint": "checkpoints/v5_model_1200.pt",
+      "benchmarks": 5,
+      "candidate_attempt_budget": 3000,
+      "benchmark_threads": 12,
+      "search_workers": 4,
+      "cpus_per_task": 48,
+      "host_memory": "128G",
+      "slurm_constraint": "bergamo",
+      "state": "running",
+      "slurm_jobs": {
+        "prepare": "19730741",
+        "search": "19730742",
+        "validate": "19730743"
+      },
+      "preparation_status": "passed",
+      "preparation_report": "experiments/03_action_space_optimality/preparation_report.md"
+    },
+    {
+      "name": "v6_held_out_evaluation",
+      "mode": "evaluation",
+      "implementation": "rl_autoschedular_v6",
+      "config": "results/v6_training/train/config.json",
+      "checkpoint": "results/v6_training/train/agent/models/model_1200.pt",
+      "results_dir": "results/v6_training/evaluation/model_1200",
+      "dataset": "results/v6_training/eval/manifest.json",
+      "script": "scripts/eval/eval.sh",
+      "state": "submitted_waiting_for_training_archive",
+      "slurm_partition": "compute",
+      "slurm_qos": "medium",
+      "slurm_constraint": "jubail",
+      "cpus_per_task": 12,
+      "host_memory": "256G",
+      "time_limit": "3-00:00:00",
+      "benchmark_threads": 12,
+      "benchmark_count": 1822,
+      "description": "Held-out single-operation and block evaluation of final V6 checkpoint1200. Runs after successful CPU-resumed training, followed serially by full-model evaluation. Fresh paired baseline/optimized timing and numerical correctness use the shared evaluator; previous outputs are preserved.",
+      "previous_submissions": [
+        {
+          "job": "19757027",
+          "dependency": "afterok:19756428",
+          "state": "cancelled_dependency"
+        },
+        {
+          "job": "19768815",
+          "dependency": "afterok:19768814",
+          "state": "cancelled_dependency"
+        },
+        {
+          "job": "19812072",
+          "dependency": "afterok:19812067",
+          "state": "cancelled_by_user_for_elastic_startup"
+        }
+      ],
+      "dependency": "afterok:19815400",
+      "slurm_job_id": "19815401"
+    },
+    {
+      "name": "v6_full_models",
+      "mode": "evaluation",
+      "implementation": "rl_autoschedular_v6",
+      "config": "results/v6_training/train/config.json",
+      "checkpoint": "results/v6_training/train/agent/models/model_1200.pt",
+      "results_dir": "results/v6_training/full_models/model_1200",
+      "dataset": "experiments/01_performance_diagnosis/benchmark_inventory.csv",
+      "script": "scripts/eval/full_models.sh",
+      "state": "eligible_pending_allocation",
+      "slurm_partition": "compute",
+      "slurm_qos": "medium",
+      "slurm_constraint": "jubail",
+      "cpus_per_task": 12,
+      "host_memory": "384G",
+      "time_limit": "4-00:00:00",
+      "benchmark_threads": 12,
+      "measurement_workers": 1,
+      "description": "Full-program transfer evaluation on all21 full-model inventory rows using checkpoint1200. Existing job19815405 is now eligible independently of heldout19815401 at explicit user request; shared paired correctness/timing/resource/cache guards and12CPU/384GiB allocation remain. Eight exports have known missing weights; unsupported programs stay recorded. Static RAM estimate310.65GiB is not measured peak usage. Source models can overlap origins of extracted training cases.",
+      "previous_submissions": [
+        {
+          "job": "19757028",
+          "dependency": "afterok:19757027",
+          "state": "cancelled_dependency"
+        },
+        {
+          "job": "19768816",
+          "dependency": "afterok:19768815",
+          "state": "cancelled_dependency"
+        },
+        {
+          "job": "19812073",
+          "dependency": "afterok:19812072",
+          "state": "cancelled_by_user_for_elastic_startup"
+        }
+      ],
+      "dependency": null,
+      "slurm_job_id": "19815405",
+      "previous_dependency": "afterok:19815401",
+      "dependency_removed_at": "2026-12-10 16:11:15 Asia/Dubai",
+      "execution_threads": 12,
+      "full_programs": 21,
+      "known_missing_weight_exports": 8,
+      "static_preflight": "passed; largest memory estimate310.65GiB, allocation384GiB",
+      "start_note": "Existing job19815405 released at user request to evaluate fullmodels independently of ongoing heldout19815401"
+    },
+    {
+      "name": "v6_training_artifact_archive",
+      "mode": "artifact_archival",
+      "results_dir": "results/v6_training",
+      "archive": "results/v6_training/execution_artifacts_after_training_1200.tar.zst",
+      "script_body_receipt": "results/v6_training/elastic_pool_recovery/receipt.json",
+      "state": "submitted_waiting_for_training",
+      "slurm_partition": "compute",
+      "slurm_qos": "medium",
+      "slurm_constraint": "jubail",
+      "cpus_per_task": 4,
+      "host_memory": "8G",
+      "time_limit": "04:00:00",
+      "description": "After successful training, repeat the approved archive/verify/remove operation on completed native execution artifacts before held-out evaluation. Checkpoints, metrics, diagnostics and the central timing cache remain in place.",
+      "previous_submissions": [
+        {
+          "job": "19812067",
+          "dependency": "afterok:19812061",
+          "state": "cancelled_by_user_for_elastic_startup"
+        }
+      ],
+      "dependency": "afterok:19814184",
+      "slurm_job_id": "19815400"
+    },
+    {
+      "name": "matmul_v6_1200_blis_12_threads",
+      "mode": "paired_library_oracles",
+      "state": "completed",
+      "script": "experiments/02_matmul_study/oracle_current.sbatch",
+      "checkpoint": "results/v6_training/train/agent/models/model_1200.pt",
+      "checkpoint_sha256": "d8b4096aa83524a44def42169f00e135976e4871f0500818d6563b4abc7b2582",
+      "config": "results/v6_training/train/config.json",
+      "dataset": "experiments/02_matmul_study/matmul_benchmarks.csv",
+      "results_dir": "experiments/02_matmul_study/results/oracles/model_1200_threads12",
+      "manifest": "experiments/02_matmul_study/results/oracles/model_1200_threads12/selection/manifest.json",
+      "expected_benchmarks": 20,
+      "benchmark_threads": 12,
+      "cpus_per_task": 12,
+      "host_memory": "64G",
+      "slurm_partition": "compute",
+      "slurm_qos": "medium",
+      "slurm_constraint": "bergamo",
+      "methods": [
+        "mlir_rl",
+        "blis"
+      ],
+      "seed": 2026,
+      "warmup": 5,
+      "repeats": 10,
+      "trials": 3,
+      "correctness_cases": 3,
+      "description": "Current general V6 checkpoint1200; all20 original Experiment02 held-out MatMuls are also heldout for current training. Freeze greedy schedules without timing, then freshly measure original MLIR, frozen MLIR-RL and BLIS with identical inputs/12physicalcores. BLIS uses12pthreads; MLIR OpenMP team budget12. Strict original-MLIR equivalence and higher-precision library reference checks; no retraining. Distinct output preserves prior campaigns.",
+      "time_limit": "04:00:00",
+      "unique_source_contents": 15,
+      "training_overlap": {
+        "identities": 0,
+        "source_sha256": 0
+      },
+      "blis_thread_runtime": "pthreads",
+      "slurm_jobs": {
+        "oracle": "19828037"
+      },
+      "submitted_at": "2026-12-10",
+      "report": "experiments/02_matmul_study/results/oracles/model_1200_threads12/measurements/geometric_speedups.md",
+      "common_valid_benchmarks": 20,
+      "geometric_speedups": {
+        "rl": 20.345128242051857,
+        "blis": 4.772211920101775
+      },
+      "geometric_rl_over_blis_speedup": 4.248016462266706,
+      "completed_on": "2026-12-10",
+      "execution_node": "bn002",
+      "analysis_dir": "experiments/02_matmul_study/results/analysis/model_1200_threads12",
+      "evaluation_plotter": "experiments/02_matmul_study/plot_evaluation.py",
+      "evaluation_gap_figure": "experiments/02_matmul_study/results/analysis/model_1200_threads12/figures/checkpoint_vs_oracle_gap.png",
+      "resource_verification": "experiments/02_matmul_study/results/analysis/model_1200_threads12/resource_verification.json",
+      "resource_verification_note": "All180 workers share CPU0..11 and12-threadbudget; identical inputs/callcounts/timingprotocol. BLIS usespthreads poolaffinity; MLIR usesOpenMP percorebinding. Configuredcounts verified; no dynamicutilization claim."
     }
   ]
 }

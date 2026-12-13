@@ -1,0 +1,8 @@
+[
+  {
+    "label": "model_1000",
+    "checkpoint": "checkpoints/model_1000.pt",
+    "config": "config/v6/v6_current_features.json",
+    "implementation": "rl_autoschedular_v6"
+  }
+]

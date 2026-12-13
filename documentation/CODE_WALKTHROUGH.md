@@ -31,7 +31,7 @@ MainGit/
 ├── config/                  JSON experiment configs (one JSON = one run)
 ├── data_utils/              Build the dataset: PyTorch model -> MLIR -> single ops / multi-op blocks
 ├── tools/                   Three C++ programs built against LLVM: AstDumper, PreVec, Vectorizer
-├── dashboard/               Streamlit app that reads results/ and plots them
+├── dashboard/               TensorBoard monitor reading existing training logs
 ├── docs/                    Design notes per version, onboarding guides, manuscripts as markdown
 ├── tests/                   One unittest file (reporting helpers only, not the RL code)
 ├── data/                    EMPTY in this checkout (gitignored). No benchmark can be loaded from here.
@@ -323,7 +323,7 @@ Not described in any manuscript (parallel training is listed as future work in B
 | `config/` | One JSON per experiment; `v5/` ones drive both train and eval | `Config` |
 | `data_utils/` | `convert_model.py` (PyTorch/HF/GNN to Linalg MLIR), `extract_from_model.py` (single ops and sliding-window blocks, using AstDumper), `generate/` (synthetic ops), `postprocess/` (add the timed `@main`, strip weights) | produces the `.mlir` files `Benchmarks` reads |
 | `tools/ast_dumper`, `pre_vec`, `vectorizer` | C++ MLIR programs. `AstDumper` = feature extractor and producer graph; `PreVec` = pre-vectorisation rewrite called by `Vectorization`; `Vectorizer` = older alternative (config flag in README) | subprocess via `AST_DUMPER_BIN_PATH`, `PRE_VEC_BIN_PATH` |
-| `dashboard/` | Streamlit pages (version comparison, ablation, multi-hardware, full model) over `results/` | files only |
+| `dashboard/` | Live TensorBoard export and server over existing training logs; see [setup](../dashboard/README.md) | files only |
 | `docs/` | `design/VERSIONS.md` and `design/done/*` explain each version and are accurate about intent; `onboarding/` is a gentler intro. Treat as notes, not specification: the READMEs inside `rl_autoschedular/` describe a file layout (`agent.py`, `environment.py`) that does not exist | n/a |
 
 ---

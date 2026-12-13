@@ -35,3 +35,12 @@ __pycache__/
 *.a
 *.so
 *.so.*
+
+# Local dashboards and agent tooling
+/dashboard/
+/hpc_dashboard/
+/.agents/
+
+# Keep published checkpoints trackable; other generated weights stay ignored
+!/checkpoints/*.pt
+!/checkpoints/*.pth

@@ -20,6 +20,7 @@ from rl_autoschedular_v6.utils.config import Config
 from rl_autoschedular_v6.utils.file_logger import FileLogger
 from rl_autoschedular_v6.utils.log import print_alert, print_error, print_info, print_success
 from rl_autoschedular_v6.utils.dask_manager import DaskManager
+from rl_autoschedular_v6.diagnostics import TrainingDiagnostics
 from time import time
 from typing import Optional
 
@@ -29,6 +30,7 @@ def rollout_benchmarks(
     model: Model,
     indices: list[int],
     step: int,
+    diagnostics: Optional[TrainingDiagnostics] = None,
 ) -> tuple[list[Env], list[OperationState], list[TrajectoryCollector], list[float]]:
     """Step the envs for the given bench indices until terminal (sampling + env loop only).
 
@@ -66,16 +68,24 @@ def rollout_benchmarks(
     while (active_states := [(i, s) for i, s in enumerate(states) if not s.terminal]):
         # Sample states that are not terminal yet
         obss = torch.cat([observations[i] for i, _ in active_states])
-        actions_index, actions_bev_log_p, sampled_entropies = model.sample(obss.to(device), eps=eps)
+        if diagnostics is None:
+            actions_index, actions_bev_log_p, sampled_entropies = model.sample(obss.to(device), eps=eps)
+        else:
+            decision_records = []
+            actions_index, actions_bev_log_p, sampled_entropies = model.sample(
+                obss.to(device), eps=eps, observer=decision_records.extend)
         actions_index, actions_bev_log_p, sampled_entropies = actions_index.cpu(), actions_bev_log_p.cpu(), sampled_entropies.cpu()
         entropies.extend(sampled_entropies.tolist())
 
         # Record data and update states
-        for (i, state), obs, action_index, action_bev_log_p in zip(active_states, obss, actions_index, actions_bev_log_p):
+        for decision_idx, ((i, state), obs, action_index, action_bev_log_p) in enumerate(
+                zip(active_states, obss, actions_index, actions_bev_log_p)):
             obs = obs.unsqueeze(0)
 
             # Get action and use it to get next state
             action = ActionSpace.action_by_index(action_index, state)
+            if diagnostics is not None:
+                diagnostics.record_decision(state, action, decision_records[decision_idx])
             states[i] = next_state = envs[i].step(state, action)
             observations[i] = next_obs = Observation.from_state(next_state)
 
@@ -118,6 +128,7 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
     fl = FileLogger()
     exe = Execution()
     cfg = Config()
+    diagnostics = TrainingDiagnostics.from_config(cfg, step)
 
     print_info(f"Collecting {cfg.bench_count} benchmarks using {dm.num_workers} workers...")
     traj_start = time()
@@ -126,7 +137,8 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
     indices = torch.randperm(len(data))[:cfg.bench_count].long().tolist()
     if len(indices) < cfg.bench_count:
         indices = (indices * cfg.bench_count)[:cfg.bench_count]
-    envs, states, tcs, entropies = rollout_benchmarks(data, model, indices, step)
+    envs, states, tcs, entropies = rollout_benchmarks(
+        data, model, indices, step, diagnostics=diagnostics)
     fl['train/entropy'].extend(entropies)
 
     traj_end_sampling = time()
@@ -143,12 +155,17 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
 
     all_rewards, all_speedups, all_exec_times, cache_misses, worker_times = tuple(zip(*results))
     new_cache_data: dict[str, dict[str, int]] = {}
-    for tc, state, rewards, speedup, exec_time in zip(tcs, states, all_rewards, all_speedups, all_exec_times):
+    for tc, state, rewards, speedup, exec_time, cache_miss in zip(
+            tcs, states, all_rewards, all_speedups, all_exec_times, cache_misses):
         # Update trajectory
         tc.rewards = rewards
         # Log metrics
         fl['train/reward'].extend(rewards)
         fl['train/final_speedup'].append(speedup)
+        if diagnostics is not None:
+            diagnostics.record_outcome(
+                state.bench_name, rewards, speedup, exec_time, cache_miss,
+                getattr(state, 'execution_diagnostics', None))
         # Get new cache data
         if exec_time is not None:
             cache_key = exe.get_code_cache_key(state.transformation_history)
@@ -158,6 +175,8 @@ def collect_trajectory(data: Benchmarks, model: Model, step: int) -> TrajectoryD
 
     tc = sum(tcs, TrajectoryCollector())
     exe.update_execution_cache(new_cache_data)
+    if diagnostics is not None:
+        diagnostics.flush()
 
     # Surface benchmark failures instead of letting them pass silently
     total_dispatched = len(results)

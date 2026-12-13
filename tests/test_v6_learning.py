@@ -112,7 +112,7 @@ class V6LearningContracts(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_sampling_likelihood_matches_teacher_forcing_with_training_dropout(self):
+    def test_sampling_likelihood_matches_replay_with_training_dropout(self):
         self.run_case("""
             model = HiearchyModel()
             model.train()
@@ -132,13 +132,17 @@ class V6LearningContracts(unittest.TestCase):
             assert actions[1, starts[tiling] + 2] == 0
         """)
 
-    def test_each_tiling_action_has_its_own_recurrent_head(self):
+    def test_each_tiling_action_has_its_own_v5_dense_head(self):
         self.run_case("""
-            from rl_autoschedular_v6.actions.tiling import TilingHead
             model = HiearchyModel()
             heads = [model.policy_model.heads[1 + ActionSpace.action_number(action)]
                      for action in (Tiling, TiledParallelization, TiledFusion)]
-            assert all(isinstance(head, TilingHead) for head in heads)
+            assert all(isinstance(head, torch.nn.Sequential) for head in heads), \
+                'Tiling heads must use V5 dense layers rather than recurrent decoders'
+            for action, head in zip((Tiling, TiledParallelization, TiledFusion), heads):
+                assert [type(layer) for layer in head] == [torch.nn.Linear, torch.nn.ReLU, torch.nn.Linear]
+                assert head[0].in_features == head[0].out_features == 512
+                assert head[2].out_features == action.network_output_size()
             assert len({id(head) for head in heads}) == 3
             parameter_ids = [{id(p) for p in head.parameters()} for head in heads]
             assert all(not parameter_ids[i].intersection(parameter_ids[j])
@@ -191,9 +195,8 @@ class V6LearningContracts(unittest.TestCase):
                 torch.testing.assert_close(actual, expected, atol=1e-6, rtol=1e-6)
         """, order=[])
 
-    def test_one_real_rollout_and_ppo_update_has_finite_recurrent_gradients(self):
+    def test_one_real_rollout_and_ppo_update_has_finite_dense_tile_gradients(self):
         self.run_case("""
-            from rl_autoschedular_v6.actions.tiling import TilingHead
             from rl_autoschedular_v6.ppo import rollout_benchmarks, ppo_update
             from rl_autoschedular_v6.trajectory import TrajectoryCollector
             model = HiearchyModel()
@@ -219,12 +222,12 @@ class V6LearningContracts(unittest.TestCase):
                        if not torch.equal(value.detach(), before[name])}
             assert changed, 'PPO must change model parameters'
             tile_head = model.policy_model.heads[1 + ActionSpace.action_number(Tiling)]
-            assert isinstance(tile_head, TilingHead)
+            assert isinstance(tile_head, torch.nn.Sequential), 'PPO must train the independent dense tile head'
             prefix = 'policy_model.heads.' + str(1 + ActionSpace.action_number(Tiling)) + '.'
             assert any(name.startswith(prefix) for name in changed), 'Tile parameters did not update'
             assert any(p.grad is not None and torch.isfinite(p.grad).all()
                        and p.grad.abs().sum() > 0 for p in tile_head.parameters())
-            # Resume includes Adam's recurrent-parameter slots, not only model weights.
+            # Resume includes Adam's dense-head parameter slots, not only model weights.
             import os
             path = Path(os.environ['V6_TEST_DIRECTORY']) / 'resume.pt'
             torch.save({'model': model.state_dict(), 'optimizer': optimizer.state_dict(), 'step': 1}, path)
@@ -261,17 +264,30 @@ class V6LearningContracts(unittest.TestCase):
             torch.testing.assert_close(old_values, new_values, atol=0, rtol=0)
         """)
 
-    def test_unmodified_v5_weights_are_rejected_by_strict_v6_loading(self):
+    def test_v5_shapes_load_strictly_but_autoregressive_checkpoint_keys_are_rejected(self):
         self.run_case("""
             from rl_autoschedular_v5.model import HiearchyModel as V5Model
             old = V5Model()
             new = HiearchyModel()
+            assert {key: value.shape for key, value in old.state_dict().items()} == \
+                   {key: value.shape for key, value in new.state_dict().items()}, \
+                   'Current-feature V6 must retain the V5 independent-head architecture'
+            new.load_state_dict(old.state_dict(), strict=True)
+            checkpoint = dict(new.state_dict())
+            prefix = 'policy_model.heads.' + str(1 + ActionSpace.action_number(Tiling)) + '.'
+            # Recurrent checkpoints have these names instead of V5 dense-head slots.
+            for key in list(checkpoint):
+                if key.startswith(prefix):
+                    del checkpoint[key]
+            checkpoint[prefix + 'state_projection.weight'] = torch.zeros(128, 512)
+            checkpoint[prefix + 'token_embedding.weight'] = torch.zeros(5, 32)
+            checkpoint[prefix + 'recurrent.weight_ih'] = torch.zeros(384, 64)
             try:
-                new.load_state_dict(old.state_dict(), strict=True)
+                new.load_state_dict(checkpoint, strict=True)
             except RuntimeError as error:
-                assert 'Missing key' in str(error) or 'Unexpected key' in str(error), str(error)
+                assert 'Missing key' in str(error) and 'Unexpected key' in str(error), str(error)
             else:
-                raise AssertionError('An independent-head checkpoint cannot load as autoregressive V6')
+                raise AssertionError('Autoregressive checkpoint keys must not load into independent-head V6')
         """)
 
 

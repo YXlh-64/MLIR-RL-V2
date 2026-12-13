@@ -173,7 +173,9 @@ class DaskManager(metaclass=Singleton):
 
     @property
     def num_workers(self) -> int:
-        """Number of workers currently connected to the scheduler."""
+        """Advertised benchmark allocations, or legacy Dask connections."""
+        if hasattr(self, 'benchmark_worker_count'):
+            return self.benchmark_worker_count
         if not ENABLED:
             return 0
         return len(self.workers_names)

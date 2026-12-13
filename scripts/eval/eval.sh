@@ -1,136 +1,45 @@
-#!/bin/bash
+#!/usr/bin/env bash
 #SBATCH --job-name=mlir-eval
 #SBATCH --partition=compute
-#SBATCH --mem=16G
-#SBATCH --cpus-per-task=64
-#SBATCH --constraint=bergamo
-#SBATCH --time=7-00:00:00
+#SBATCH --qos=medium
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=12
+#SBATCH --hint=nomultithread
+#SBATCH --mem=256G
+#SBATCH --time=3-00:00:00
 #SBATCH --output=logs/eval_%j.out
 #SBATCH --error=logs/eval_%j.err
-#SBATCH --mail-type=END,FAIL
-#
-# Usage:
-#   sbatch scripts/eval.sh                                                    # array mode: auto-picks version
-#   sbatch scripts/eval.sh config/old_dataset/train/baseline.json             # single version from config
-#   sbatch scripts/eval.sh config/old_dataset/train/baseline.json v1          # explicit version
-#   sbatch scripts/eval.sh config/new_dataset/eval/v4_6_eval.json --checkpoint 100  # single checkpoint eval
-
+set -euo pipefail
+# Legacy CLI compatibility; all checkpoint inference/timing uses the shared runner.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="${SLURM_SUBMIT_DIR:-$(cd "$SCRIPT_DIR/../.." && pwd)}"
-
-if [[ -f "$PROJECT_ROOT/.env" ]]; then
-    set -a
-    source "$PROJECT_ROOT/.env"
-    set +a
+cd "$PROJECT_ROOT"
+source scripts/utils/environment.sh
+RUN_ROOT="${RUN_ROOT:-results/v6_training}"
+if (($# == 0)); then
+    CONFIG="$RUN_ROOT/train/config.json"
+    [[ -f "$CONFIG" ]] || { echo "Missing prepared V6 config: $CONFIG; run scripts/data/prepare_v6.sh first." >&2; exit 2; }
+    ITERATION="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["nb_iterations"])' "$CONFIG")"
+    [[ "$ITERATION" =~ ^[1-9][0-9]*$ ]] || { echo 'V6 nb_iterations must be positive.' >&2; exit 2; }
+    # Paired correctness/warmup/timing calls need a larger cap than training.
+    TIMEOUT="$(python -c 'import json,sys; c=json.load(open(sys.argv[1])); print(c.get("evaluation_timeout_seconds", max(3600, c.get("benchmark_timeout_seconds", 600))))' "$CONFIG")"
+    [[ "$TIMEOUT" =~ ^[1-9][0-9]*$ ]] || { echo 'V6 evaluation timeout must be a positive integer.' >&2; exit 2; }
+    set -- "$CONFIG" rl_autoschedular_v6 \
+        --checkpoint "$RUN_ROOT/train/agent/models/model_${ITERATION}.pt" \
+        --manifest "$RUN_ROOT/eval/manifest.json" \
+        --output "$RUN_ROOT/evaluation/model_${ITERATION}" \
+        --timeout "$TIMEOUT"
 fi
-
-export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
-
-if [[ -d "${CONDA_ENV:-}" ]]; then
-    source "$(conda info --base)/etc/profile.d/conda.sh"
-    conda activate "$CONDA_ENV"
-else
-    source "${CONDA_ENV:-$HOME/envs/mlir/bin/activate}"
+# Policy inference remains serial; benchmark workers receive the independently
+# configured budget (default 12) from the shared evaluator, overriding these.
+export DASK_NODES=0 DASK_TRAINING_ONLY=1 CUDA_VISIBLE_DEVICES=''
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export OMP_PROC_BIND=false OMP_DYNAMIC=false MKL_DYNAMIC=false
+unset OMP_PLACES KMP_AFFINITY KMP_HW_SUBSET GOMP_CPU_AFFINITY
+mkdir -p logs
+STEP_ID="${SLURM_STEP_ID:-${SLURM_STEPID:-}}"
+if [[ -n "${SLURM_JOB_ID:-}" && ( -z "$STEP_ID" || "$STEP_ID" == batch || "$STEP_ID" == extern ) ]]; then
+    exec srun --cpu-bind=cores python scripts/eval/eval.py "$@"
 fi
-export LD_LIBRARY_PATH="$(dirname "$(command -v python)")/../lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-export PYTHONPATH="$LLVM_BUILD_PATH/tools/mlir/python_packages/mlir_core:$PROJECT_ROOT:$PROJECT_ROOT/rl_autoschedular${PYTHONPATH:+:$PYTHONPATH}"
-
-export MIN_EXEC_TIMEOUT=${MIN_EXEC_TIMEOUT:-300}
-
-# Extract --checkpoint flag before consuming positional args
-EVAL_CHECKPOINT=""
-POS_ARGS=()
-for arg in "$@"; do
-    if [[ "$arg" == "--checkpoint" ]]; then
-        _expect_checkpoint=1
-    elif [[ -n "${_expect_checkpoint:-}" ]]; then
-        EVAL_CHECKPOINT="$arg"
-        _expect_checkpoint=""
-    else
-        POS_ARGS+=("$arg")
-    fi
-done
-export EVAL_CHECKPOINT
-
-# Replay positional args
-set -- "${POS_ARGS[@]}"
-
-# Version resolution: array task > positional args > config file
-ALL_VERSIONS=(v0 v1 v2 v3 v4)
-if [[ -n "${SLURM_ARRAY_TASK_ID:-}" ]]; then
-    VERSIONS=("${ALL_VERSIONS[$SLURM_ARRAY_TASK_ID]}")
-elif [[ $# -ge 2 ]]; then
-    CONFIG_FILE="$1"
-    shift
-    VERSIONS=("$@")
-else
-    CONFIG_FILE="${1:-$PROJECT_ROOT/config/old_dataset/train/baseline.json}"
-    VERSIONS=()
-fi
-
-CONFIG="${CONFIG_FILE:-$PROJECT_ROOT/config/old_dataset/train/baseline.json}"
-if [[ "$CONFIG" != /* ]]; then
-    CONFIG="$PROJECT_ROOT/$CONFIG"
-fi
-
-if [[ ${#VERSIONS[@]} -eq 0 ]]; then
-    CONFIG_IMPL=$(python3 - <<PY
-import json
-try:
-    with open("$CONFIG", "r") as f:
-        print((json.load(f).get("implementation") or "").strip())
-except Exception:
-    print("")
-PY
-    )
-    IMPL="${CONFIG_IMPL:-rl_autoschedular_v0}"
-    VERSIONS=("${IMPL#rl_autoschedular_}")
-fi
-
-for VERSION in "${VERSIONS[@]}"; do
-    IMPLEMENTATION="rl_autoschedular_${VERSION}"
-    export AUTOSCHEDULER_IMPL="$IMPLEMENTATION"
-    export CONFIG_FILE_PATH="$CONFIG"
-
-    # Optional run ID for logging (resumption of run_0)
-    if [[ -n "${FORCE_RUN_ID:-}" ]]; then
-        export FORCE_RUN_ID="$FORCE_RUN_ID"
-    fi
-
-    # If --checkpoint mode: EVAL_DIR = <results_dir>/models/
-    if [[ -n "${EVAL_CHECKPOINT:-}" ]]; then
-        RESULTS_DIR=$(python3 -c "import json; print(json.load(open('$CONFIG'))['results_dir'])")
-        MODELS_DIR="$PROJECT_ROOT/$RESULTS_DIR/models"
-        if [[ -d "$MODELS_DIR" ]]; then
-            export EVAL_DIR="$MODELS_DIR"
-            export EVAL_START="$EVAL_CHECKPOINT"
-            export EVAL_END="$EVAL_CHECKPOINT"
-            export EVAL_STRIDE=1
-            export FORCE_RUN_ID="ckpt_${EVAL_CHECKPOINT}"
-        else
-            echo "ERROR: models/ directory not found at $MODELS_DIR"
-            exit 1
-        fi
-    fi
-
-    echo "=========================================="
-    echo "Evaluation started at $(date)"
-    echo "Version:  $VERSION ($IMPLEMENTATION)"
-    echo "Config:   $CONFIG_FILE_PATH"
-    [[ -n "${EVAL_CHECKPOINT:-}" ]] && echo "Checkpoint: $EVAL_CHECKPOINT"
-    echo "Node:     $(hostname)"
-    echo "=========================================="
-
-    # Derive EVAL_DIR: ONLY if not already set by environment
-    if [[ -z "${EVAL_DIR:-}" ]]; then
-        RESULTS_DIR=$(python3 -c "import json; print(json.load(open('$CONFIG'))['results_dir'])")
-        export EVAL_DIR="$PROJECT_ROOT/$RESULTS_DIR/models"
-    fi
-    echo "EVAL_DIR: $EVAL_DIR"
-
-    cd "$PROJECT_ROOT"
-    python scripts/eval/eval.py
-
-    echo "Evaluation completed at $(date)"
-    echo ""
-done
+exec python scripts/eval/eval.py "$@"

@@ -32,9 +32,9 @@
   "normalize_bounds": "max",
   "normalize_adv": "standard",
   "reuse_experience": "none",
-  "benchmarks_folder_path": "results/single_operations_v6/benchmarks",
+  "benchmarks_folder_path": "results/single_operations_v6_current_features/benchmarks",
   "replay_count": 0,
-  "nb_iterations": 500,
+  "nb_iterations": 1000,
   "ppo_epochs": 4,
   "ppo_batch_size": 64,
   "value_epochs": 0,
@@ -65,17 +65,15 @@
   "tags": [
     "v6",
     "current_operation_features",
-    "autoregressive_tiling",
+    "independent_tiling",
     "all_single_operations",
     "single_node"
   ],
-  "results_dir": "results/single_operations_v6/agent",
+  "results_dir": "results/single_operations_v6_current_features/agent",
   "implementation": "rl_autoschedular_v6",
-  "json_file": "results/single_operations_v6/baselines/train.json",
-  "eval_json_file": "results/single_operations_v6/baselines/train.json",
+  "json_file": "results/single_operations_v6_current_features/baselines/train.json",
+  "eval_json_file": "results/single_operations_v6_current_features/baselines/train.json",
   "dask_node_count": 0,
-  "single_operations_manifest": "results/single_operations_v6/manifest.json",
-  "execution_threads": 1,
-  "tile_decoder_hidden_size": 128,
-  "tile_token_embedding_size": 32
+  "single_operations_manifest": "results/single_operations_v6_current_features/manifest.json",
+  "execution_threads": 1
 }

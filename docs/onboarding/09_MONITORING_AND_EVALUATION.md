@@ -1,6 +1,6 @@
 # Onboarding: Monitoring, Metrics, & Evaluation
 
-> **Module 9**: A practical guide to monitoring training runs, analyzing experimental metrics, using reporting scripts, running evaluations, and navigating the comparison dashboard.
+> **Module 9**: A practical guide to monitoring training runs, analyzing experimental metrics, using reporting scripts, running evaluations, and viewing live training curves.
 
 ---
 
@@ -86,31 +86,35 @@ Our performance comparisons use several standard statistical metrics:
 
 ---
 
-## 5. The Comparison Dashboard
+## 5. Live Training Visualization
 
-We use a Streamlit-based dashboard to visualize and compare results.
+Current V6 training uses TensorBoard. Follow the one-time installation in the
+[training visualization guide](../../dashboard/README.md), then run from the
+repository root:
 
 ```bash
-# Start Streamlit dashboard
-cd dashboard
-streamlit run dashboard.py
+.venv/tensorboard/bin/python dashboard/live_training.py
 ```
 
-### Key Dashboard Tabs
+Forward port **6006** in VS Code and select the `current` run. Curves include valid
+speedups, returns, failures, entropy, action probabilities and PPO diagnostics.
+Archived attempts appear as separate runs. The old Streamlit comparison pages
+and bundled data have been removed.
 
-- **Exec Times**: Shows bar charts comparing execution times across the RL agent, the unoptimized MLIR baseline, and PyTorch (compile/jit).
-- **Speedup CDF**: Displays the speedup cumulative distribution curves.
-- **Head-to-Head**: Displays pairwise scatterplots comparing execution times between selected agents, calculating win/loss/tie counts and Wilcoxon p-values.
-- **Schedules**: Lists the actual compiler schedules (the sequence of loop transforms) selected by the agent. This is useful to verify if the agent is finding interesting scheduling combinations or if it is just outputting basic tiling.
+Rollout metrics use training iteration numbers; PPO metrics use minibatch
+ordinals. Use the **Step** axis, since historical wall times are export times.
+Smoothing helps inspect trends, but stable training curves alone do not establish
+convergence or performance on held-out benchmarks. Stopping the monitor with
+Ctrl+C does not stop training.
 
 ---
 
 ## 6. Lustre File Quota Safety
 
-Our experiments run on HPC clusters using **Lustre high-performance filesystems** (typically mounted on `/scratch`). 
+Our experiments run on HPC clusters using **Lustre high-performance filesystems** (typically mounted on `/scratch`).
 
 > [!CAUTION]
-> Lustre filesystems enforce strict **file count (inode) limits** per user (usually a soft limit of 500,000 files and a hard limit of 1,000,000). 
+> Lustre filesystems enforce strict **file count (inode) limits** per user (usually a soft limit of 500,000 files and a hard limit of 1,000,000).
 
 Because our experiments generate many files:
 - Each model checkpoint is a separate `.pt` file ($\approx 45\text{MB}$).

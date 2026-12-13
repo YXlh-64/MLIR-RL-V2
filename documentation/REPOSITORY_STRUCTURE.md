@@ -93,7 +93,7 @@ while this repository's Python agent decides which transformations to try.
 ├── results/                     Generated experiment artifacts (ignored)
 ├── logs/                        Slurm/stdout/debug logs (ignored)
 ├── dask-logs/                   Distributed-worker logs (ignored)
-├── dashboard/                   Streamlit result viewer
+├── dashboard/                   Live TensorBoard training monitor
 ├── plots/                       Figure/report assets
 ├── tests/                       Distributed V5 checks
 └── docs/                        Concepts, workflows, design, research and history
@@ -379,12 +379,9 @@ policy. The policy's learned parameters live in generated `.pt` checkpoints.
 
 ## 10. dashboard, plots and tests
 
-- `dashboard/dashboard.py`: Streamlit entry point.
-- `dashboard/pages/`: version comparison, ablation, multiple-hardware and
-  full-model pages.
-- `dashboard/utils/`: data loading and plotting support.
-- `dashboard/data/`: dashboard data/cache assets.
-- `dashboard/requirements.txt`: dashboard-specific dependencies.
+- `dashboard/live_training.py`: read-only training-log export and TensorBoard server.
+- `dashboard/requirements.txt`: TensorBoard dependency for an isolated environment.
+- `dashboard/README.md`: setup, foreground launch and metric interpretation.
 - `plots/experimentation_plots/` and `plots/manuscript/`: figure assets;
   plotting programs are mostly under `scripts/plots/`.
 - `tests/test_v5_parallel.py`: distributed V5 checks. This checkout does not

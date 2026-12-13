@@ -193,3 +193,13 @@ def import_autoschedular_module(module: str, implementation: Optional[str] = Non
             "Set AUTOSCHEDULER_IMPL or config['implementation'] to a valid package "
             f"and ensure the package exists (for example, add {impl}/__init__.py)."
         ) from exc
+
+
+def implementation_directory(implementation):
+    if not re.fullmatch(r'[A-Za-z_]\w*', implementation):
+        raise ValueError('Invalid implementation name')
+    for parent in (Path(__file__).resolve().parents[1] / 'rl_autoschedular', Path(__file__).resolve().parents[1] / 'rl_autoschedular/archived'):
+        candidate = parent / implementation
+        if candidate.is_dir():
+            return candidate
+    raise ValueError(f'Implementation package not found: {implementation}')

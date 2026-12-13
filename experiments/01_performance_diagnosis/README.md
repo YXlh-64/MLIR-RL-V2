@@ -6,17 +6,23 @@ There are four Python files and this one README:
 
 - `execution_profiling.py`: execution latency, speedups, execution hardware counters, validation and shared worker/CSV utilities.
 - `compilation_profiling.py`: separate optimization/compilation trials, phase wall/CPU/memory statistics, per-action timing and optional Python function profiling.
-- `backends.py`: native backend execution, checked translation of the actual MLIR graph into framework operations, and V5 MLIR compilation.
-- `plot_speedups.py`: three category figures comparing all five backends against MLIR baseline, using validated paired-trial speedups from the execution CSVs.
+- [`scripts/utils/benchmark_backends.py`](../../scripts/utils/benchmark_backends.py): shared native execution, checked MLIR-to-framework translation and V5 compilation.
+- `plot_speedups.py`: per-benchmark and per-operation-type figures comparing all five backends against MLIR baseline, with all groups together on one axes per figure.
 
 Dataset files and the existing `scripts/eval/` and `scripts/baseline/` programs are unchanged. Results belong to this experiment. Generate figures explicitly after execution results are available:
 
 ```bash
 python experiments/01_performance_diagnosis/plot_speedups.py \
-  --note 'Blocks combine bn001/bn004; original campaigns retain the documented OpenMP placement caveat.'
+  --input experiments/01_performance_diagnosis/results/model_1000_all_backends \
+  --category single_operations \
+  --output experiments/01_performance_diagnosis/results/model_1000_all_backends/figures
 ```
 
-This writes exactly three PNGs to `results/figures/speedups_<category>.png`. Each grouped horizontal bar plot shows MLIR baseline, MLIR RL, TorchInductor, PyTorch eager and TensorFlow XLA at eight threads. A shared **logarithmic** scale keeps both sub-baseline and very large speedups visible. All three figures have identical limits, power-of-ten ticks, positive bar origins, image dimensions and axes positions, determined from the combined validated results. Equal spacing represents equal ratios; bar endpoint labels give the actual speedups. The dashed reference is 1×; higher is faster. Failed, missing or incomplete trials are marked × in the right-hand N/A column. All sampled benchmarks remain visible, including blocks not yet measured and full models without valid results. Use `--input`, `--output`, `--threads` or `--samples` to select another result root, figure folder, recorded CPU budget or frozen selection. Use `--note` to label measurement context; the note above applies to the archived default campaigns.
+Each PNG contains **one grouped chart on one shared set of axes**. All benchmarks appear together in the benchmark chart, and all operation types appear together in the operation-type chart. A logarithmic speedup axis keeps small ratios visible alongside large ones. Bars extend from the dashed 1× baseline to the measured value; values below 1× extend left and indicate regressions. Numeric labels and endpoint markers show the actual values, including exact 1× results. Failed, missing or incomplete results are marked N/A without a bar.
+
+For each selected category, the command writes PNG figures and a readable `geometric_means_<category>.md`. The command above overwrites the existing `speedups_single_operations.png` and `speedups_by_operation_type.png` in `figures/`; no PDFs are generated. Other categories use `speedups_<category>.png` and `speedups_by_operation_type_<category>.png`. Operation-type geometric means use common validated benchmarks across all five backends. Coverage and RL schedule fallbacks remain explicit. Plotting reads saved measurements and does not rerun compilation or timing.
+
+Use `--category` to select one or more categories; omit it only when all three category campaigns are available. `--input`, `--threads` and `--samples` select another result root, recorded CPU budget or frozen selection. `--note` adds measurement context, for example the original block campaigns' OpenMP placement caveat.
 
 The block reporting outputs now combine the original nine benchmarks with the 13 continuation benchmarks: **22 blocks, 110 backend rows, 109 validated results**. MLIR RL scheduling failed for `efficientnet_b0_block_500`; its speedup remains unavailable. Raw artifacts remain in their source campaigns, and each merged row identifies its source campaign, hostname and CPU IDs. Original aggregates are backed up under the directory recorded in [merge provenance](results/execution/multi_operation_blocks/merge_provenance.json). The original `campaign.json` still describes the original allocation; the merged `summary.json` records both campaigns. These merged aggregates are reporting outputs; collect further measurements into a separate campaign root. See [analysis](results/analysis.md) and [backend statistics](results/backend_summary.csv) for coverage and comparisons on common validated benchmarks.
 
@@ -224,7 +230,7 @@ Each category is registered automatically in root `experiments.json` **before** 
 
 ## Implementation and execution order
 
-`execution_profiling.py` owns argument parsing, CSV selection, CPU allocation, preparation, scheduling, isolated process launch, validation and aggregation. `compilation_profiling.py` reuses that infrastructure and supplies its own compile worker and phase summary. `backends.py` supplies the faithful framework adapters, MLIR compiler/JIT and static IR analysis. Backend imports occur inside workers, after environment/config setup. TensorFlow and MLIR/PyTorch use separate workers to avoid conflicting native libraries.
+`execution_profiling.py` owns experiment argument parsing, CSV selection, CPU allocation and aggregation. It delegates preparation, scheduling, isolated workers, timing and correctness comparison to `scripts/utils/benchmark_runtime.py`. `compilation_profiling.py` reuses that infrastructure and supplies its own compile worker and phase summary. `scripts/utils/benchmark_backends.py` supplies the faithful framework adapters, MLIR compiler/JIT and static IR analysis. Backend imports occur inside workers, after environment/config setup. TensorFlow and MLIR/PyTorch use separate workers to avoid conflicting native libraries.
 
 Both commands accept a single integer `--threads` (default 8). The campaign JSON retains `threads: [8]` as a singleton list to preserve the existing summary/artifact schema. Results still use `threads_8/trial_<K>/`; no additional thread settings are launched. Too few allocated physical cores is an error, rather than a silent change of CPU budget. The backend thread limits and CPU affinity are set before native imports. `run --dry-run` lists matching CSV rows and the chosen CPU set without writing results.
 
@@ -333,7 +339,7 @@ experiments/01_performance_diagnosis/
 ├── README.md
 ├── execution_profiling.py
 ├── compilation_profiling.py
-├── backends.py
+├── compare_checkpoints.sbatch
 ├── benchmark_inventory.csv
 ├── sampled_benchmarks.csv
 └── results/
@@ -390,3 +396,39 @@ The placement control in `results/openmp_control/result.json` passed on eight al
 Baseline and RL compilation workers also completed successfully with all eight LLVM places, including a newly generated/applied RL schedule, lowering, JIT materialization and first invocation. Their artifacts are under `results/openmp_control/compilation_gin_block_21/`. A separate negative control deliberately bypassed the fix in a fresh process: it discovered one place, emitted seven invalid-CPU warnings, used **0.98 busy cores**, and achieved **0.99× speedup**. Its expected failure is saved under `results/openmp_control/before_fix/` with `fix_disabled_for_negative_control: true`; this confirms that the control detects the original bug.
 
 GAT's baseline/eager/Inductor/XLA outputs agree, but this checkpoint's RL application fails on `operation_22: TPF(operation_21;0,16,2)` with a native MLIR diagnostic assertion. This is retained as a failed transformation and blocked RL measurement, with no invented speedup. The underlying evaluation/transform implementation was not changed. Other full models can be blocked by missing real weights, source-size limits or unsupported references, as documented above.
+
+## Five-backend checkpoint comparison
+
+The launcher defaults to **only `checkpoints/model_1000.pt`**, using the V6
+current-feature configuration and the **24 frozen single-operation samples**.
+It runs **MLIR baseline, MLIR RL, PyTorch eager, TorchInductor and TensorFlow XLA**
+through `execution_profiling.py`, using eight CPU threads, sequential workers,
+three correctness cases, five warmups, five timed calls and three trials (seed
+2026). Submit from the repository root:
+
+```bash
+bash experiments/01_performance_diagnosis/compare_checkpoints.sbatch --dry-run
+mkdir -p logs
+sbatch experiments/01_performance_diagnosis/compare_checkpoints.sbatch
+```
+
+The job requests eight CPUs and 16 GiB for up to four hours on the `compute`
+partition with the `bergamo` constraint. No GPU is required. Logs are
+`logs/compare_<jobid>.out` and `.err`.
+
+Fresh results go to
+`experiments/01_performance_diagnosis/results/model_1000_all_backends/single_operations/`,
+with detailed inputs, schedules, action outcomes and backend measurements in
+`artifacts/`, plus `comparison.csv`, `summary.json`, `SCHEDULES.md` and
+`geometric_means.md`. Geometric means use benchmarks with all three validated
+trials in every backend, and the Markdown report lists partial RL schedules.
+Fallbacks can be timed and checked without claiming every requested action
+applied; convolution transformation behavior is unchanged.
+Previous campaigns are preserved. Use `--output DIR` for another campaign or
+`--checkpoint-manifest JSON` to select another manifest containing exactly one
+checkpoint. TensorFlow uses the MLIR environment by default; set
+`TF_BENCH_PYTHON` or pass `--tensorflow-python PATH` for a separate interpreter.
+
+The previous two-backend campaign remains in `results/model_1000_single_operations/`
+under this experiment. The shared checkpoint evaluator still supports separate
+checkpoint comparisons; see the [benchmark workflow guide](../../docs/pipeline/BENCHMARK_WORKFLOW.md).

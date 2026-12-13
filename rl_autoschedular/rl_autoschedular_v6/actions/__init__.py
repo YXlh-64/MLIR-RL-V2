@@ -176,7 +176,7 @@ class ActionSpace:
         Returns:
             List of distributions for each action.
         """
-        from rl_autoschedular_v6.observation import Observation, ActionMask, NumLoops
+        from rl_autoschedular_v6.observation import Observation, ActionMask
 
         actions_mask = Observation.get_part(obs, ActionMask).bool()
         dists_list: list[Optional[Distribution]] = [
@@ -189,13 +189,8 @@ class ActionSpace:
                 continue
 
             assert actions_logits[i] is not None, f"action '{action.symbol}' must have logits"
-            mask = actions_mask[:, cum_sizes[i]:cum_sizes[i + 1]]
-            if issubclass(action, Tiling):
-                distribution = action.distribution(actions_logits[i])
-                dists_list.append(distribution.with_constraints(mask, Observation.get_part(obs, NumLoops)))
-            else:
-                masked_logits = actions_logits[i].where(mask, -torch.inf)
-                dists_list.append(action.distribution(masked_logits))
+            masked_logits = actions_logits[i].where(actions_mask[:, cum_sizes[i]:cum_sizes[i + 1]], -torch.inf)
+            dists_list.append(action.distribution(masked_logits))
 
         return dists_list
 

@@ -1,0 +1,14 @@
+[
+  {
+    "label": "v5_1200",
+    "checkpoint": "checkpoints/v5_model_1200.pt",
+    "config": "config/v5/v5_mlir_rl_v1_paper.json",
+    "implementation": "rl_autoschedular_v5"
+  },
+  {
+    "label": "v5_3_set1_3450",
+    "checkpoint": "checkpoints/v5_3_set1_base_p_model_3450.pt",
+    "config": "config/v5/v5_mlir_rl_v1_paper.json",
+    "implementation": "rl_autoschedular_v5"
+  }
+]

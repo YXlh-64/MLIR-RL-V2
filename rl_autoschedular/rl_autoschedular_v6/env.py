@@ -13,6 +13,7 @@ from rl_autoschedular_v6.execution import Execution
 from rl_autoschedular_v6.actions import Action, TiledFusion
 from rl_autoschedular_v6.utils.log import print_error
 from rl_autoschedular_v6.utils.config import Config
+from rl_autoschedular_v6.diagnostics import diagnostics_enabled
 from mlir._mlir_libs._mlir.ir import Context, Module  # type: ignore
 import random
 import math
@@ -299,6 +300,7 @@ class Env:
             The resulting code and rewards received for each action in the sequence.
         """
         rewards: list[float] = []
+        self.transformation_diagnostics = [] if diagnostics_enabled() else None
         with Context():
             module = Module.parse(self.benchmark_data.code)
         for op_seq in reversed(seq):
@@ -306,8 +308,21 @@ class Env:
             for action in op_seq:
                 # We need to assign the same reward to all sub actions
                 rewards_count = len(action.sub_actions) + 1
+                diagnostic = None
+                if self.transformation_diagnostics is not None:
+                    diagnostic = dict(
+                        operation_tag=action.operation_tag, action_symbol=action.symbol,
+                        parameters=action.parameters, action_before=str(action),
+                        ready=getattr(action, 'ready', True),
+                        parallel_parameters=getattr(action, 'parallel_params', None),
+                        tiling_parameters=getattr(action, 'tiling_params', None),
+                        vectorized_before=action.extras.get('vectorized'),
+                    )
 
                 if op_seq_already_failed:
+                    if diagnostic is not None:
+                        diagnostic.update(status='skipped_after_failure', action_after=str(action))
+                        self.transformation_diagnostics.append(diagnostic)
                     rewards.extend([0.0] * rewards_count)
                     continue
 
@@ -316,6 +331,10 @@ class Env:
                 try:
                     action.apply(module)
                 except Exception as e:
+                    if diagnostic is not None:
+                        diagnostic.update(status='apply_exception', action_after=str(action),
+                                          error_type=type(e).__name__, error=str(e))
+                        self.transformation_diagnostics.append(diagnostic)
                     seq_str = '\n'.join([str(list(map(str, op_seq))) for op_seq in seq])
                     print_error(
                         f"Error applying action\n"
@@ -328,6 +347,18 @@ class Env:
                     op_seq_already_failed = True
                     continue
 
+                if diagnostic is not None:
+                    vectorized_after = action.extras.get('vectorized')
+                    status = 'applied' if diagnostic['ready'] else 'incomplete_action_prefix'
+                    if vectorized_after is False:
+                        status = ('vectorization_fallback'
+                                  if diagnostic['vectorized_before'] is True
+                                  else 'vectorization_not_confirmed')
+                    diagnostic.update(status=status, action_after=str(action),
+                                      vectorized_after=vectorized_after)
+                    if status == 'vectorization_fallback':
+                        diagnostic['error'] = 'Exception suppressed by existing Vectorization._apply_ready; text unavailable'
+                    self.transformation_diagnostics.append(diagnostic)
                 rewards.extend([0.0] * rewards_count)
 
         return module, rewards

@@ -1,0 +1,382 @@
+[
+  {
+    "original": "scripts/baseline/get_base_raw.sh",
+    "archived": "scripts/archived/baseline/get_base_raw.sh",
+    "sha256": "1b42e49930ce31a3f642d3b2c085db050a1bb5d0efebc370593fe3bf7051d92f"
+  },
+  {
+    "original": "scripts/baseline/get_pytorch_raw.sh",
+    "archived": "scripts/archived/baseline/get_pytorch_raw.sh",
+    "sha256": "b66e2e95624bfbbc8e88a9bf91dd8f16b799eb7aa5cc126a56872133160686b1"
+  },
+  {
+    "original": "scripts/baseline/run_baseline_single.sh",
+    "archived": "scripts/archived/baseline/run_baseline_single.sh",
+    "sha256": "6581d0cdb185e14476e43e31c7c23211c5e149d2ada354f5121eba555e109424"
+  },
+  {
+    "original": "scripts/baseline/run_full_models_baseline.sh",
+    "archived": "scripts/archived/baseline/run_full_models_baseline.sh",
+    "sha256": "040c13672b4032aed97112ca0bb38c7c576ddbc17e01a20d512ca3b19f5458cf"
+  },
+  {
+    "original": "scripts/baseline/run_paper_original_baseline.sh",
+    "archived": "scripts/archived/baseline/run_paper_original_baseline.sh",
+    "sha256": "9148563766d8d7c7731826a7bf8c1adff2ef760f8c21db60977e45d605b41c86"
+  },
+  {
+    "original": "scripts/baseline/submit_baselines.sh",
+    "archived": "scripts/archived/baseline/submit_baselines.sh",
+    "sha256": "3f27f3fef7fb28379843a23ab909e3bbaafe0c3b4a17c0aed54d984bc0d60a28"
+  },
+  {
+    "original": "scripts/checkpoint/retired/README.md",
+    "archived": "scripts/archived/checkpoint/retired/README.md",
+    "sha256": "95f9d7a2b9c80ffdaac1732257b00ffaf1bacd029e4cafea3899738bad627d95"
+  },
+  {
+    "original": "scripts/checkpoint/retired/ckpt_scan_all.sh",
+    "archived": "scripts/archived/checkpoint/retired/ckpt_scan_all.sh",
+    "sha256": "6d721af2d127ce38a0b482c82275162a2d5a7cf064dd7788cd4e45a83b06b8c5"
+  },
+  {
+    "original": "scripts/checkpoint/retired/merge_ckpt_scan.py",
+    "archived": "scripts/archived/checkpoint/retired/merge_ckpt_scan.py",
+    "sha256": "ec41b47da7939e47d0040b00649654620d07f84b0904bb9e4e97a81c0a690442"
+  },
+  {
+    "original": "scripts/checkpoint/retired/submit_ckpt_scan.sh",
+    "archived": "scripts/archived/checkpoint/retired/submit_ckpt_scan.sh",
+    "sha256": "2e7ee0f4fde4f5b32d81fce1b41a883c26ae77111059b96150d7ad6e06a2abb5"
+  },
+  {
+    "original": "scripts/data/build_checkpoint_comparison.py",
+    "archived": "scripts/archived/data/build_checkpoint_comparison.py",
+    "sha256": "93a5d5aae05864a9f829961fcb7050030adbc535aabc35545fffad13837c1095"
+  },
+  {
+    "original": "scripts/data/build_generated_exec_json.py",
+    "archived": "scripts/archived/data/build_generated_exec_json.py",
+    "sha256": "b74a1c2b2ead49d35ff02d99ff5876ba3295924dba585bbae4eb2f694a7eaffa"
+  },
+  {
+    "original": "scripts/data/gen_onnx.sh",
+    "archived": "scripts/archived/data/gen_onnx.sh",
+    "sha256": "3c180fa949a56ff697d856b1a7c40afe9c18a683faee96cfdd6c26547c55ae40"
+  },
+  {
+    "original": "scripts/data/generate_all_datasets.sh",
+    "archived": "scripts/archived/data/generate_all_datasets.sh",
+    "sha256": "b75acd0bcdfc05f9fcf1e47a0cb7ed02343d452f0784b0ef47cf390eff9bfa0e"
+  },
+  {
+    "original": "scripts/data/generate_all_models.sh",
+    "archived": "scripts/archived/data/generate_all_models.sh",
+    "sha256": "18db0deae5c283ff51bbebf65e159ca536508f9ee7b28f989cd9086c4f9786f0"
+  },
+  {
+    "original": "scripts/data/regen_all.sh",
+    "archived": "scripts/archived/data/regen_all.sh",
+    "sha256": "f3eca9f9ff2a080c27a58b9258b1eb67da0efdd5738242140c7005a945492922"
+  },
+  {
+    "original": "scripts/eval/ablation_eval.py",
+    "archived": "scripts/archived/eval/ablation_eval.py",
+    "sha256": "a2baa4284d93d1b682b16cb4aec53541a76ee9885765f3dccfa85068bd81739c"
+  },
+  {
+    "original": "scripts/eval/active_eval_jobs.json",
+    "archived": "scripts/archived/eval/active_eval_jobs.json",
+    "sha256": "e64a6152c51166835d92a90048797a875bded5f581aade7af0a654ad9b352e8e"
+  },
+  {
+    "original": "scripts/eval/eval_batch.sh",
+    "archived": "scripts/archived/eval/eval_batch.sh",
+    "sha256": "f6f83c36dbab0d9a6d6ad7fe42b592d8f71513070e9eadc46a0d5ef8037677c1"
+  },
+  {
+    "original": "scripts/eval/eval_fullmodel.sh",
+    "archived": "scripts/archived/eval/eval_fullmodel.sh",
+    "sha256": "ad22bac46d653e1e9d5e69d0a73816f6a5bac7cbb138084ecc640cae79ae0695"
+  },
+  {
+    "original": "scripts/eval/eval_generated.sh",
+    "archived": "scripts/archived/eval/eval_generated.sh",
+    "sha256": "205a0254f568220680d7f7b4022e6610cd932de59c87af47721f6cf1428ff93c"
+  },
+  {
+    "original": "scripts/eval/eval_queue.json",
+    "archived": "scripts/archived/eval/eval_queue.json",
+    "sha256": "2ca17d6ca2df142cd635af1f1ab0057699a45d12ae9abf3b4a8c999c20c4db6a"
+  },
+  {
+    "original": "scripts/eval/final_eval.py",
+    "archived": "scripts/archived/eval/final_eval.py",
+    "sha256": "d5d2a18c41876ce87a4a5853d9e62cba4d9bcc9534e900937e3001d2d193e09d"
+  },
+  {
+    "original": "scripts/eval/final_eval.sh",
+    "archived": "scripts/archived/eval/final_eval.sh",
+    "sha256": "5da0ae7911dea731809371afd551495c77316c35714ff397d167ff39fb610aef"
+  },
+  {
+    "original": "scripts/eval/merge_fullmodel_matrix.py",
+    "archived": "scripts/archived/eval/merge_fullmodel_matrix.py",
+    "sha256": "146bccda9c0a13cce74a20828ad01c998f3a8d339a74dd8ef7aec79cba7395dc"
+  },
+  {
+    "original": "scripts/eval/orchestrate_eval.py",
+    "archived": "scripts/archived/eval/orchestrate_eval.py",
+    "sha256": "24957c6dd47ea550e66979fa684ca185ca5f685beda53485d1f1d3175c07d77b"
+  },
+  {
+    "original": "scripts/eval/replay_schedule.py",
+    "archived": "scripts/archived/eval/replay_schedule.py",
+    "sha256": "cc53edc27b9dfe5d49bcdcb5214ae6d44f99cd9525d1ac63dcc933067d8be1a5"
+  },
+  {
+    "original": "scripts/eval/repro_transformed.py",
+    "archived": "scripts/archived/eval/repro_transformed.py",
+    "sha256": "d6041cba44b1a62e09863ffb4893169a76190f66f6a740c8c2cea220b55741e0"
+  },
+  {
+    "original": "scripts/eval/retired/run_rl_eval.sh",
+    "archived": "scripts/archived/eval/retired/run_rl_eval.sh",
+    "sha256": "4227977c1657f83def67d338479e28dd9309d5f52f623b1ce7e80f22afe3e9e7"
+  },
+  {
+    "original": "scripts/eval/stage_timer.py",
+    "archived": "scripts/archived/eval/stage_timer.py",
+    "sha256": "195b9d18c8a63f02a7668ecccfd5fc1db96456b9c198d5682c75c6aa176bd455"
+  },
+  {
+    "original": "scripts/eval/submit_checkpoint_evals.sh",
+    "archived": "scripts/archived/eval/submit_checkpoint_evals.sh",
+    "sha256": "f1454463f08dd2bd1c00fae023d30a811c3384a0f09ff419e57382bfff54a38c"
+  },
+  {
+    "original": "scripts/eval/submit_eval.py",
+    "archived": "scripts/archived/eval/submit_eval.py",
+    "sha256": "38e5e53ff37341764fc3fec5e798d44c1fc4ade010d6a4cc5c8018b5aadbcd5f"
+  },
+  {
+    "original": "scripts/eval/submit_fullmodel_matrix.sh",
+    "archived": "scripts/archived/eval/submit_fullmodel_matrix.sh",
+    "sha256": "f4ee51d57c3da60fbe1cbd26e7216abf3fc1c9c52437a26bc7dfd2e101e07a6a"
+  },
+  {
+    "original": "scripts/eval/sync_progress.py",
+    "archived": "scripts/archived/eval/sync_progress.py",
+    "sha256": "14e3471d93fef2bc2de8708c51243b23fa5d0d4dc4e6d7b6c52e77ad879e5a5b"
+  },
+  {
+    "original": "scripts/full_model/get_pytorch_full_times.sh",
+    "archived": "scripts/archived/full_model/get_pytorch_full_times.sh",
+    "sha256": "0a1029eae65e2d9c99a3a8f78ddaf7bab9f80034c780c6dee9427b2d6fc597d8"
+  },
+  {
+    "original": "scripts/full_model/merge_full_model_results.sh",
+    "archived": "scripts/archived/full_model/merge_full_model_results.sh",
+    "sha256": "0ee68ce7eba9fb168ad1f1ce67e90d565d25ec7e0a25220a6cb0946932c4f130"
+  },
+  {
+    "original": "scripts/full_model/retired/optimize_full_model.py",
+    "archived": "scripts/archived/full_model/retired/optimize_full_model.py",
+    "sha256": "02bfc09283df05498c49baeddd40f0081ebf89a50e88b855a60f0ffc691eea95"
+  },
+  {
+    "original": "scripts/full_model/retired/optimize_full_model.sh",
+    "archived": "scripts/archived/full_model/retired/optimize_full_model.sh",
+    "sha256": "619aaaf94f2a1478008fc9f47d43e0d0a0dd3a456fb101bd9262362fff31e6a2"
+  },
+  {
+    "original": "scripts/full_model/retired/optimize_model_via_blocks.py",
+    "archived": "scripts/archived/full_model/retired/optimize_model_via_blocks.py",
+    "sha256": "f6e4ae3cb50dae1f45350269f19452242c61715f1f0671627420132588396d12"
+  },
+  {
+    "original": "scripts/generate_pipeline_batch.slurm",
+    "archived": "scripts/archived/generate_pipeline_batch.slurm",
+    "sha256": "bdc35f247f949e82649144b9b44fe88feaa09684439b08cc63950fb8a678c5d4"
+  },
+  {
+    "original": "scripts/hpo/analyze.py",
+    "archived": "scripts/archived/hpo/analyze.py",
+    "sha256": "7ddf9659ed67292d778693d22d974a74e2ea0e4b58f1c0e62846894b114048d5"
+  },
+  {
+    "original": "scripts/hpo/base_config.json",
+    "archived": "scripts/archived/hpo/base_config.json",
+    "sha256": "daa9607a61f5891a7f54807aa55cefa9ba96f5c48f20508a7bea7fa5a1ecdc4f"
+  },
+  {
+    "original": "scripts/hpo/eval_trial.sh",
+    "archived": "scripts/archived/hpo/eval_trial.sh",
+    "sha256": "148c994f072409fea001d80be10d906c5d3dab87633e6667c6f829f5d780d556"
+  },
+  {
+    "original": "scripts/hpo/get_baselines.sh",
+    "archived": "scripts/archived/hpo/get_baselines.sh",
+    "sha256": "93d3f7d9d76b36f092bee6064df3a563cf9de763cc38286609bc0fb57cc95ded"
+  },
+  {
+    "original": "scripts/hpo/run_hpo.py",
+    "archived": "scripts/archived/hpo/run_hpo.py",
+    "sha256": "80ed227ae9ff02257e4bc3e194e793d2bdc2cdefa0fe8a47f3eb02b60b7f21aa"
+  },
+  {
+    "original": "scripts/hpo/study.db",
+    "archived": "scripts/archived/hpo/study.db",
+    "sha256": "d65580057dde374fe6905983f0358b9d8c87058eb470a874c43acebdac0c319d"
+  },
+  {
+    "original": "scripts/hpo/train_trial.sh",
+    "archived": "scripts/archived/hpo/train_trial.sh",
+    "sha256": "fe47221daa0d67d990b0d17ec2615ba69a73367ac4e70898d9d5d41ec9db8115"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_0/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_0/config.json",
+    "sha256": "f2c0b1599dabf788baf91cb24aa551040df1ba9a6b2a0300406bf7bcdfbbd900"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_1/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_1/config.json",
+    "sha256": "7bbef16c23b89d1c217fbdb415abbeadbb9250fbabf2c7b91d5f15a9a1b08611"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_2/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_2/config.json",
+    "sha256": "fb489dd9e4035add86a01c2d2ca765f5676b37843015c76c26f545f366ddc3ff"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_3/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_3/config.json",
+    "sha256": "435fee12edf5da3ab5b4151d47ef21a4be34cdd7372293fd5210fe1f034270a0"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_4/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_4/config.json",
+    "sha256": "befbd30a6cb64c2d6de4b5414219dbf4afa9e99c2457a94fd9fcd5b4a0ba9b59"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_5/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_5/config.json",
+    "sha256": "f93d3185d85cb2550fb80e9f9dc47c1fddd89dd533513d1bce19aeece599dcaf"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_6/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_6/config.json",
+    "sha256": "183c3af12e4a7e6925e323a57f701767a18788501d0d80c3c92dae139cac9caf"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_7/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_7/config.json",
+    "sha256": "1d66c1e6fc4f95eb4f96467a7df23a84b3ee09bf4fb56fc3ebbd50c01a9cfc84"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_8/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_8/config.json",
+    "sha256": "d62ee284822c1c359e79b3d788b8e65f0a9a4cec940e669e1c8bdc3f63e05918"
+  },
+  {
+    "original": "scripts/hpo/trials/trial_9/config.json",
+    "archived": "scripts/archived/hpo/trials/trial_9/config.json",
+    "sha256": "842bdd8b4d1ace9016e4d1e98707e638abe3f957409de038ec48f6039f09b283"
+  },
+  {
+    "original": "scripts/plots/plot_full_models.py",
+    "archived": "scripts/archived/plots/plot_full_models.py",
+    "sha256": "42c77902cd244ad8b07762be91bba87c27aa9011f98b844ddad968c00805542d"
+  },
+  {
+    "original": "scripts/probe_sbatch.sh",
+    "archived": "scripts/archived/probe_sbatch.sh",
+    "sha256": "3cef922c8b5ac9f661c7a517dd43264779b4f9109af04df2a4f67db0fb5a8a20"
+  },
+  {
+    "original": "scripts/probe_worker_env.sh",
+    "archived": "scripts/archived/probe_worker_env.sh",
+    "sha256": "6d825bb63f885bb1b2b19783dd29c81f9f6b5e1b485566bd59b1afde38234ebe"
+  },
+  {
+    "original": "scripts/pytorch_baseline.sh",
+    "archived": "scripts/archived/pytorch_baseline.sh",
+    "sha256": "4c8c80f92a92ce42a36841431e1612b10bcf24461988ace0c6b7e64ce4976be1"
+  },
+  {
+    "original": "scripts/regenerate_v2.sh",
+    "archived": "scripts/archived/regenerate_v2.sh",
+    "sha256": "8b14c856014cd0ca2bee350ccd56dffb08cbeb480c791853074e523fa05bf21e"
+  },
+  {
+    "original": "scripts/setup/install_and_test_torch_mlir.sh",
+    "archived": "scripts/archived/setup/install_and_test_torch_mlir.sh",
+    "sha256": "37750d7003f4e97eb8835ad0f9f5a3833c8291eab88f0a3b8b7f0cd1530bc0d2"
+  },
+  {
+    "original": "scripts/train/train_generated.sh",
+    "archived": "scripts/archived/train/train_generated.sh",
+    "sha256": "7c01a42b4abd46b90b80f3f54f63cc83b5efa33b2584eb5e1f652c131aa58e0d"
+  },
+  {
+    "original": "scripts/train/train_generated_fullscale.sh",
+    "archived": "scripts/archived/train/train_generated_fullscale.sh",
+    "sha256": "d064480371b3f037ef61b58a9805c44ea8bf9348f6750853ce5071bc1778c301"
+  },
+  {
+    "original": "scripts/train/train_v0_full.sh",
+    "archived": "scripts/archived/train/train_v0_full.sh",
+    "sha256": "459910f4a193827495a68498d8e442bef9894a15b7901a7dbc1da5dd85fd570e"
+  },
+  {
+    "original": "scripts/train/train_v4_full.sh",
+    "archived": "scripts/archived/train/train_v4_full.sh",
+    "sha256": "4349e37bc0d3b12506cc988c265a23962a909bf8196e4df3b6804b3b5eb13fbd"
+  },
+  {
+    "original": "scripts/utils/classify_benchmarks.py",
+    "archived": "scripts/archived/utils/classify_benchmarks.py",
+    "sha256": "a1ee7d2ba812c1e91f2542dadb03e713f2878ab3218fc78ba8d9e814c071ff09"
+  },
+  {
+    "original": "scripts/utils/cleanup_checkpoints.py",
+    "archived": "scripts/archived/utils/cleanup_checkpoints.py",
+    "sha256": "2961f4664845a15d5d6b6f65dc80df671bdcc1ee98357a1ab5759fc4c4fa8272"
+  },
+  {
+    "original": "scripts/utils/generate_pipeline_batch.slurm",
+    "archived": "scripts/archived/utils/generate_pipeline_batch.slurm",
+    "sha256": "bdc35f247f949e82649144b9b44fe88feaa09684439b08cc63950fb8a678c5d4"
+  },
+  {
+    "original": "scripts/utils/monitor_torch_mlir.sh",
+    "archived": "scripts/archived/utils/monitor_torch_mlir.sh",
+    "sha256": "91ac1d1b47dda8d894f9fd27594413159b9c2fa5d706cf3ffd2299796cda0447"
+  },
+  {
+    "original": "scripts/utils/pipeline.sh",
+    "archived": "scripts/archived/utils/pipeline.sh",
+    "sha256": "76f8a0a710eef00c22ced27eeb8130a60d090d620f1e3631c1fc22fcc3d6a234"
+  },
+  {
+    "original": "scripts/utils/report_eval.py",
+    "archived": "scripts/archived/utils/report_eval.py",
+    "sha256": "d8dc165e724c7af51343d4c70e854afe7186c227d18fe700cbe30e254c861b8e"
+  },
+  {
+    "original": "scripts/utils/report_training.py",
+    "archived": "scripts/archived/utils/report_training.py",
+    "sha256": "16f172e622fcee53541d89e26edb1fe3a6fc1111b5a00d1249a2a70cd188947d"
+  },
+  {
+    "original": "scripts/utils/summarize_results.py",
+    "archived": "scripts/archived/utils/summarize_results.py",
+    "sha256": "b2f6ec647cdf6f3b17998b7f8bd7b46e4ccecb265a9e2a83cf9e1369165cf28f"
+  },
+  {
+    "original": "scripts/utils/watchdog_v51.py",
+    "archived": "scripts/archived/utils/watchdog_v51.py",
+    "sha256": "8c1c0b51618a78f06cb82d9174cbcd0c8417364a6d8361430b4d4764a6100ac5"
+  }
+]

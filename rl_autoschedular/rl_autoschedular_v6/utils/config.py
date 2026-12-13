@@ -115,10 +115,6 @@ class Config(metaclass=Singleton):
     """GAE (Generalized Advantage Estimation) lambda discount factor."""
     max_grad_norm: float = 0.5
     """Maximum gradient norm for clipping."""
-    tile_decoder_hidden_size: int = 128
-    """Hidden width of the autoregressive tile decoder."""
-    tile_token_embedding_size: int = 32
-    """Embedding width for previous tile choices and loop depth."""
 
     def __init__(self):
         """Load the configuration from the JSON file
@@ -138,8 +134,6 @@ class Config(metaclass=Singleton):
 
             element_v = check_type(raw_value, element_t, collection_check_strategy=CollectionCheckStrategy.ALL_ITEMS)
             setattr(self, element, element_v)
-        if self.tile_decoder_hidden_size < 1 or self.tile_token_embedding_size < 1:
-            raise ValueError('Tile decoder dimensions must be positive')
 
     def to_dict(self):
         """Convert the configuration to a dictionary."""

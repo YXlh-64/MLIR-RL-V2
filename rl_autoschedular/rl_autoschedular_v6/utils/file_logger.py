@@ -32,8 +32,13 @@ class FileLogger(metaclass=Singleton):
         self.logs_dir = os.path.join(self.run_dir, 'logs')
         os.makedirs(self.logs_dir, exist_ok=True)
         self.exec_data_file = os.path.join(self.logs_dir, 'exec_data.json')
-        with open(self.exec_data_file, "w") as f:
-            json.dump({}, f)
+        # Preserve previous timings so the resource-context guard can reject an
+        # incompatible cache explicitly, without destroying historical results.
+        try:
+            with open(self.exec_data_file, "x") as f:
+                json.dump({}, f)
+        except FileExistsError:
+            pass
 
         # Create models dir
         self.models_dir = os.path.join(self.run_dir, 'models')

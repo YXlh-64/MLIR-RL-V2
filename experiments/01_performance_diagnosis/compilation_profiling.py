@@ -36,7 +36,7 @@ def compile_benchmark(config, method, out, progress):
     try:
         with progress.stage('backend_imports_ns'):
             import numpy as np
-            from backends import FrameworkRunner, MLIRRunner, Unsupported
+            from scripts.utils.benchmark_backends import FrameworkRunner, MLIRRunner, Unsupported
         if method.startswith(('torch_', 'tensorflow_')) and config.get('reference_error'):
             raise Unsupported(config['reference_error'])
         if method == 'mlir_rl':

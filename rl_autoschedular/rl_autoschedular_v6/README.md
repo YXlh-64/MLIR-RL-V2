@@ -1,92 +1,79 @@
-# V6: current operation features and autoregressive tile sizes
+# V6: current operation features with V5 tiling
 
-V6 extends the standalone V5 policy with two changes. Its execution backend
-also uses fresh interpreters to avoid fork/pipe races in parallel training:
+V6 retains one policy contribution: `OpFeatures.from_state` encodes
+`state.operation_features`. The transformer therefore sees the loop bounds and
+access ordering maintained by environment transformations.
+`original_operation_features` remains a provenance snapshot. Observation sizes
+and offsets are unchanged. These are symbolic feature updates; transformed MLIR
+is not reparsed after every decision.
 
-1. `OpFeatures.from_state` encodes `state.operation_features`, so the transformer
-   sees the bounds and access ordering maintained by environment transformations.
-   `original_operation_features` remains a provenance snapshot. Observation sizes
-   and offsets are unchanged. This uses the environment's existing symbolic
-   feature updates; it does not reparse transformed MLIR after every decision.
-2. Tiling, tiled parallelization and tiled fusion each have a separate recurrent
-   tile head. Given the policy state embedding, it samples loop dimensions in
-   order: `p(t | s) = product_i p(t_i | s, t_<i)`.
+## Tiling and PPO contract
 
-## Decoder and PPO contract
+Tiling uses the original V5 independent categorical policy:
+`p(t | s) = product_i p(t_i | s)`. Tiling, tiled parallelization and tiled fusion
+have separate dense heads. There is no recurrent tile decoder or conditioning on
+previous tile choices. Interchange retains its existing pointer mechanism.
 
-`actions/tiling.py` contains the tiling action, `TilingHead` GRU decoder and
-`TilingDistribution`, initialized from the policy embedding. Every step consumes
-the previous tile token (or a start token)
-and the loop-depth embedding before producing the next masked categorical.
-Teacher forcing consumes recorded tokens in the same order when PPO evaluates
-likelihoods. A dimension's own token is never used to predict that dimension.
+Each action stores `max_num_loops` integer tokens. Token 0 means no tiling;
+token j > 0 means tile size `2**(j-1)`. Per-dimension factor/bound masks retain
+only legal choices, and padded dimensions permit only token zero. Joint log
+probabilities and entropies sum the independent dimension contributions. Greedy
+evaluation takes each dimension's maximum-probability tile.
 
-The action representation is unchanged: `max_num_loops` integer tokens for each
-T/TP/TPF parameter segment. Token 0 means no tiling; token j > 0 means tile size
-`2**(j-1)`. Existing factor/bound masks apply at every step. Padding is forced to
-zero and contributes zero log probability and zero entropy.
+Policy encoder dropout remains disabled during sampling and likelihood
+evaluation, including attention dropout. Gradients remain enabled during updates
+and the caller's module modes are restored. The value encoder retains its
+configured training behavior. Epsilon exploration mixes complete policy and
+uniform action probabilities, matching the branch selected during sampling.
 
-Joint log probability is the sum of conditional log probabilities. The entropy
-regularizer sums conditional entropies along recorded prefixes; it is a
-sampled-prefix estimate, not exhaustive enumeration of joint entropy. Greedy
-evaluation chooses the best next conditional token at each dimension; it does
-not claim to solve global joint MAP decoding.
+## Configuration and checkpoint compatibility
 
-Policy encoder dropout is disabled during sampling and likelihood evaluation,
-including attention dropout. Gradients remain enabled during updates, and the
-caller's module modes are restored. The value encoder retains its configured
-training behavior. Epsilon exploration, when enabled, mixes complete policy and
-uniform action probabilities, matching the single branch selected by sampling.
-Uniform exploration uses the same sequential decoder with zero conditional
-logits over legal choices. Flat independent-policy logits are rejected. The
-initial profile uses entropy exploration.
+Use `config/v6/v6_current_features.json`. Its outputs are isolated under
+`results/single_operations_v6_current_features`. The `v6_single_operations.json`
+profile also selects current features and independent tiling. Obsolete tile
+decoder configuration fields have been removed. Both profiles now target 1,000
+iterations; preparation defaults to the same budget. Each iteration collects
+64 benchmark episodes and performs four PPO epochs on the resulting transitions.
+The final checkpoint is `model_1000.pt`, with intermediate checkpoints every 50
+iterations. `config/v6/checkpoints_v5_1200_v6_current_features_1000.json` selects
+the new final checkpoint for comparison against V5 `model_1200.pt`.
 
-Cache-aware constraints are not included. Legality is still defined by existing
-per-dimension masks; the learned conditional distribution can account for
-interactions without claiming a hardware cache budget.
+Commit `1288d1e` preserves the previous implementation with both current features
+and autoregressive tiling. The existing autoregressive `model_500.pt`, its
+training configurations, baselines and comparison results remain in their
+original output directories. Loading or evaluating that checkpoint requires the
+implementation from that commit. Strict loading rejects autoregressive weights
+in the current dense-head architecture; no optimizer or weight migration is
+performed. The historical V5/V6 comparison manifest targets that old checkpoint.
 
-## Configuration and checkpoints
-
-`tile_decoder_hidden_size` defaults to 128; `tile_token_embedding_size` defaults
-to 32. Both must be positive integers. The dedicated profile is
-`config/v6/v6_current_autoregressive.json`, with outputs under
-`results/single_operations_v6_isolated`.
-
-The new recurrent head parameters make independent-head V5/initial-V6 checkpoints
-incompatible. Strict loading deliberately rejects them. Start a fresh run rather
-than resuming those weights or optimizer states. Preserve the old output folders.
-Consolidating the decoder into `tiling.py` preserves existing autoregressive
-checkpoint parameter names and strict loading.
-Use the archived V5 package with its matching configuration for the control.
-Fresh interpreters replace forked managers; the incompatible CLI fallback is
-removed. Complete training benchmark jobs have a deadline and retained diagnostic
-artifacts. This repair leaves model parameter names and optimizer shapes unchanged.
-
-The runtime baseline protocol is unchanged, but baseline source fingerprints must
-match the updated V6 package, so generate baselines for the new profile.
+Dense head parameter names and shapes match V5 when every architecture setting
+matches. This does not make arbitrary V5 configurations interchangeable. Use a
+fresh run and fresh matching baseline metadata for this feature-only experiment.
+The execution backend retains fresh benchmark interpreters, bounded worker
+lifetimes, and diagnostic artifacts from the earlier execution repairs.
 
 ```bash
 python scripts/data/prepare_single_operations.py \
-  --template config/v6/v6_current_autoregressive.json \
-  --output results/single_operations_v6_isolated
-bash scripts/train/train.sh results/single_operations_v6_isolated/config.json --dry-run
+  --template config/v6/v6_current_features.json \
+  --output results/single_operations_v6_current_features --iterations 1000
+bash scripts/train/train.sh results/single_operations_v6_current_features/config.json --dry-run
 ```
 
 Preparation and dry-run do not train. See
 [the single-operation workflow](../../docs/pipeline/SINGLE_OPERATIONS.md) for the
-separate baseline, training and evaluation commands and measurement limitations.
+separate baseline, training and evaluation stages and measurement limitations.
 
 ## Focused verification
 
 From the repository root, source `scripts/utils/environment.sh` with
-`PROJECT_ROOT="$PWD"`, then set `CONFIG_FILE_PATH=config/v6/v6_current_autoregressive.json`
-before agent imports. Run:
+`PROJECT_ROOT="$PWD"`, then set
+`CONFIG_FILE_PATH=config/v6/v6_current_features.json` before agent imports:
 
 ```bash
 python -m unittest discover -s tests -p 'test_v6_*.py' -v
 ```
 
-Tests cover transformed-feature encoding, autoregressive causality and normalized
-probabilities, tile masks/padding, PPO likelihood replay, epsilon probabilities,
-a tiny synthetic-reward rollout/PPO update, and strict checkpoint round trips.
-The tiny update checks optimization mechanics, not measured policy improvement.
+Tests cover current transformed-feature encoding, independent tile probabilities,
+legality/padding, PPO likelihood replay, epsilon exploration, a tiny synthetic
+rollout/PPO update and strict checkpoint round trips. The tiny update checks
+optimization mechanics rather than measured policy improvement.

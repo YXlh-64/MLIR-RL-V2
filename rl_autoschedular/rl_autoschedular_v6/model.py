@@ -1,10 +1,9 @@
 import torch
 import torch.nn as nn
 from torch.distributions import Distribution
-from typing import Optional
+from typing import Callable, Optional
 from contextlib import contextmanager
-from rl_autoschedular_v6.actions import ActionSpace, Interchange, Tiling
-from rl_autoschedular_v6.actions.tiling import TilingHead
+from rl_autoschedular_v6.actions import ActionSpace, Interchange
 from rl_autoschedular_v6.observation import OpFeatures, ActionHistory, ProducerOpFeatures, Observation, NumLoops
 from rl_autoschedular_v6.state import OperationType
 from rl_autoschedular_v6.utils.config import Config
@@ -68,13 +67,15 @@ class HiearchyModel(nn.Module):
 
         return actions_log_p, values, entropies
 
-    def sample(self, obs: torch.Tensor, greedy: bool = False, eps: Optional[float] = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def sample(self, obs: torch.Tensor, greedy: bool = False, eps: Optional[float] = None,
+               observer: Optional[Callable[[list[dict]], None]] = None) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Sample an action from the model.
 
         Args:
             obs: The input tensor.
             greedy: Whether to sample greedily.
             eps: Epsilon value for exploration. Defaults to None.
+            observer: Optional detached diagnostic observer; performs no sampling.
 
         Note:
             If `greedy` is True, `eps` must be None.
@@ -104,6 +105,15 @@ class HiearchyModel(nn.Module):
             eps_distributions=eps_distributions if eps is not None else None,
             eps=eps
         )
+        if observer is not None:
+            from rl_autoschedular_v6.diagnostics import sampling_snapshot
+            from rl_autoschedular_v6.observation import ActionMask
+            observer(sampling_snapshot(
+                distributions[0], actions_index, entropies,
+                [action.symbol for action in ActionSpace.supported_actions],
+                Observation.get_part(obs, ActionMask)[:, :ActionSpace.size()],
+                epsilon=eps, greedy=greedy,
+            ))
 
         return actions_index, actions_log_p, entropies
 
@@ -203,15 +213,9 @@ class PolicyModel(nn.Module):
 
         output_sizes = [ActionSpace.size()] + [action.network_output_size() for action in ActionSpace.supported_actions]
         self.heads = nn.ModuleList()
-        for action, output_size in zip([None] + ActionSpace.supported_actions, output_sizes):
+        for output_size in output_sizes:
             if not output_size:
                 self.heads.append(None)
-                continue
-            if action is not None and issubclass(action, Tiling):
-                cfg = Config()
-                self.heads.append(TilingHead(
-                    512, cfg.max_num_loops, cfg.num_tile_sizes + 1,
-                    cfg.tile_decoder_hidden_size, cfg.tile_token_embedding_size))
                 continue
             self.heads.append(nn.Sequential(
                 nn.Linear(512, 512),

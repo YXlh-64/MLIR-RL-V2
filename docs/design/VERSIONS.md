@@ -71,11 +71,10 @@ Cross-version routing and config support (required to run by config only):
 	- Resolve implementation from config when provided.
 	- Write to shared `exec_times/base.json` by default (no per-implementation prefix).
 
-Dashboard and comparison support:
-- `dashboard/dashboard.py`:
-	- Refactored from fixed old/new implementations to dynamic implementation token discovery.
-	- Added implementation multi-select and generalized per-implementation metrics/charts/tables.
-	- Supports comparison across baseline and any `vN` implementation in one run view.
+Historical dashboard and comparison support (retired):
+- The earlier Streamlit UI supported implementation discovery and comparisons
+  across agent versions. Its code and bundled data have been removed.
+- Current V6 training uses the [live TensorBoard monitor](../../dashboard/README.md).
 
 Config/doc updates:
 - `config/example.json`, `config/train1.json`, `config/albert.json`: added `implementation` (and hardware fields in example).
@@ -90,8 +89,10 @@ How to run (example):
 	 - `python scripts/split_json.py config/train1.json`
 	 - `sbatch scripts/train.sh config/train1.json`
 	 - `sbatch scripts/eval.sh config/train1.json`
-3. Launch dashboard:
-	 - `streamlit run dashboard/dashboard.py --server.fileWatcherType none`
+3. For current V6 training visualization, follow the
+   [TensorBoard setup](../../dashboard/README.md), then run from the repository root:
+	 - `.venv/tensorboard/bin/python dashboard/live_training.py`
+	 - Forward port **6006** in VS Code.
 
 Validation performed:
 - Python compile checks passed for updated files.
@@ -494,8 +495,10 @@ How to run (example):
 	 - `python scripts/split_json.py config/train1.json`
 	 - `sbatch scripts/train.sh config/train1.json`
 	 - `sbatch scripts/eval.sh config/train1.json`
-3. Launch dashboard:
-	 - `streamlit run dashboard/dashboard.py --server.fileWatcherType none`
+3. For current V6 training visualization, follow the
+   [TensorBoard setup](../../dashboard/README.md), then run from the repository root:
+	 - `.venv/tensorboard/bin/python dashboard/live_training.py`
+	 - Forward port **6006** in VS Code.
 
 Validation performed:
 - Python compile checks passed for all new/modified files.

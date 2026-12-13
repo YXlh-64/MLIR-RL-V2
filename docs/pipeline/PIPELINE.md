@@ -1,5 +1,6 @@
 # MLIR-RL Pipeline Overview
-> Updated: 2026-04-27
+> Current default: [V6 training, evaluation and inference](V6_TRAINING.md).
+> Earlier version diagrams and one-shot examples below are retained as historical context.
 
 ---
 
@@ -28,8 +29,8 @@
           │           │           │           │           │
           ▼           ▼           ▼           ▼           ▼
         ┌──────────────────────────────────────────────────┐
-        │  dashboard.py        → interactive viz           │
-        │  (Head-to-Head tab compares all implementations) │
+        │  Historical comparison dashboard (retired)       │
+        │  Current V6 monitoring: TensorBoard               │
         └──────────────────────────────────────────────────┘
 ```
 
@@ -48,27 +49,48 @@
 
 ---
 
-## Active Experiment: experiment3
+## Current global V6 workflow
 
-All current development and V4.5 training targets **`results/experiment3`**. 
+The default configuration is [`config/v6/v6_training.json`](../../config/v6/v6_training.json).
+It prepares single-operation benchmarks and multi-operation blocks, then trains
+V6 from scratch for 1,200 iterations using 12 physical cores/OpenMP threads per
+benchmark. Generated artifacts live under `results/v6_training/`, with flat
+training outputs under `train/agent/`. Selected canonical profile fields are:
 
-Standard Config for V4.5:
 ```json
 {
-  "implementation": "rl_autoschedular_v4_5",
-  "results_dir": "results/experiment3",
-  "benchmarks_folder_path": "data/all",
-  ...
+  "implementation": "rl_autoschedular_v6",
+  "nb_iterations": 1200,
+  "execution_threads": 12,
+  "results_dir": "results/v6_training/train/agent"
 }
 ```
 
-**Important:** Each version is a standalone fork. Features do NOT accumulate — v2 does not include v1's hardware, v3 does not include v2's reward, etc.
+Run the shared stages manually: `scripts/data/prepare_v6.sh`,
+`scripts/utils/check_execution.sh`, `scripts/baseline/measure_baselines.sh`,
+`scripts/train/train.sh`, and `scripts/eval/eval.sh`. Each accepts no arguments
+for this default profile. Review each stage before submitting the next.
+The training driver requests one A100, 4 CPU cores and 32 GiB; its Dask pool
+creates eight CPU-only Jubail jobs with 24 physical cores and 96 GiB each.
+Baselines use a separate 96-core/256-GiB job. Each CPU worker admits at most two
+disjoint 12-core benchmark slots subject to RAM limits. Evaluation uses the
+shared checked V5/V6 runner and defaults to 12 cores and 256 GiB.
+
+See [V6_TRAINING.md](V6_TRAINING.md) for activation, exact manual commands,
+split provenance, resource/cache guards, reporting and existing-checkpoint
+inference. The new defaults have been prepared without running scripts, tests,
+checks or jobs; runtime validation remains pending. Earlier configurations,
+checkpoints and study results are preserved for compatibility.
+
+Each agent version remains standalone. Historical version-specific pipeline
+details below do not replace the explicit configurations/manifests used by V6.
 
 ---
 
-## One-Shot Pipeline
+## Historical one-shot pipeline
 
-The recommended way to run everything:
+These older command examples describe the previous multi-version orchestration.
+Use the manually reviewed V6 stages above for the current default workflow:
 
 ```bash
 bash scripts/pipeline.sh config/baseline.json
@@ -208,22 +230,19 @@ This lets all implementations share the same baseline and split files while pres
 
 ## Dashboard
 
-The dashboard (`dashboard/dashboard.py`) auto-discovers all `*_agent/` directories under the selected experiment and provides:
+Current V6 training uses the [live TensorBoard monitor](../../dashboard/README.md).
+It reads existing logs for speedups, returns, failures, action probabilities,
+entropy and PPO metrics without restarting or changing training. The older
+Streamlit comparison dashboard has been removed.
 
-- **Exec Times** — RL vs MLIR baseline vs PyTorch grouped bar charts
-- **Speedup** — CDF, heatmaps, per-benchmark evolution, best-so-far convergence
-- **Training** — Reward, entropy, cumulative reward curves
-- **Checkpoints** — Exec time evolution across checkpoints
-- **Schedules** — Unique schedule count, transform usage, Pareto frontier
-- **Head-to-Head** — Pairwise scatter, win/loss/tie counts, Wilcoxon tests
-- **Correlation** — Batch size vs speedup, sequence length vs speedup
-
-No additional setup needed — just point it at `results/`:
+After the one-time installation documented above, run from the repository root:
 
 ```bash
-cd dashboard
-streamlit run dashboard.py
+.venv/tensorboard/bin/python dashboard/live_training.py
 ```
+
+Forward port **6006** in VS Code. Current and archived attempts remain separate;
+rollout steps are training iterations, while PPO steps are minibatch records.
 
 ---
 
@@ -251,6 +270,6 @@ bash scripts/pipeline.sh config/baseline.json "rl_autoschedular,rl_autoschedular
 # Monitor pipeline
 cat pipeline_logs/pipeline_*.status | python3 -m json.tool
 
-# Compare in dashboard
-cd dashboard && streamlit run dashboard.py
+# Monitor current V6 training (from the repository root)
+.venv/tensorboard/bin/python dashboard/live_training.py
 ```
